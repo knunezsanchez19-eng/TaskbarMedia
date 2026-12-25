@@ -1,0 +1,10 @@
+# Binarios locales (el ejecutable compilado se publica en Releases)
+TaskbarMedia.exe
+*.pdb
+*.log
+*.tmp
+*.user
+*.suo
+bin/
+obj/
+.vs/

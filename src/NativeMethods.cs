@@ -1,0 +1,322 @@
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+
+namespace TaskbarMedia
+{
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+
+        public int Width { get { return Right - Left; } }
+        public int Height { get { return Bottom - Top; } }
+    }
+
+    internal static class NativeMethods
+    {
+        public const int GWL_EXSTYLE = -20;
+        public const int WS_EX_TOOLWINDOW = 0x00000080;
+        public const int WS_EX_NOACTIVATE = 0x08000000;
+        public const int WS_EX_TOPMOST = 0x00000008;
+
+        public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOMOVE = 0x0002;
+        public const uint SWP_NOZORDER = 0x0004;
+        public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_SHOWWINDOW = 0x0040;
+        public const uint SWP_HIDEWINDOW = 0x0080;
+
+        public const int SW_HIDE = 0;
+        public const int SW_RESTORE = 9;
+        public const int SW_SHOWNOACTIVATE = 4;
+
+        public const uint MONITOR_DEFAULTTOPRIMARY = 1;
+
+        public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+        private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+        private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+        private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+        private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        public static long GetWindowLongPtr(IntPtr hWnd, int nIndex)
+        {
+            if (IntPtr.Size == 8) return GetWindowLongPtr64(hWnd, nIndex).ToInt64();
+            return GetWindowLong32(hWnd, nIndex);
+        }
+
+        public static void SetWindowLongPtr(IntPtr hWnd, int nIndex, long dwNewLong)
+        {
+            if (IntPtr.Size == 8) SetWindowLongPtr64(hWnd, nIndex, new IntPtr(dwNewLong));
+            else SetWindowLong32(hWnd, nIndex, (int)dwNewLong);
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        public static extern uint RegisterWindowMessage(string lpString);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDPIAware();
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        public const uint GW_HWNDPREV = 3;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LASTINPUTINFO
+        {
+            public uint cbSize;
+            public uint dwTime;
+        }
+
+        public static void EnablePerMonitorDpi()
+        {
+            try
+            {
+                SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
+
+        public static void ApplyOverlayWindowStyles(IntPtr hwnd, bool noActivate)
+        {
+            long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+            exStyle |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            if (noActivate)
+                exStyle |= WS_EX_NOACTIVATE;
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowLongPtr(hwnd, GWL_EXSTYLE, exStyle);
+        }
+
+        public static double GetDpiScale(IntPtr hwnd)
+        {
+            try
+            {
+                uint dpi = GetDpiForWindow(hwnd);
+                if (dpi >= 72 && dpi <= 480)
+                    return dpi / 96.0;
+            }
+            catch { }
+            return 1.0;
+        }
+
+        public static IntPtr GetTaskbarHandle()
+        {
+            return FindWindow("Shell_TrayWnd", null);
+        }
+
+        public static bool TryGetTaskbarRect(out RECT rect, out double dpiScale)
+        {
+            rect = new RECT();
+            dpiScale = 1.0;
+            IntPtr taskbar = GetTaskbarHandle();
+            if (taskbar == IntPtr.Zero || !IsWindow(taskbar))
+                return false;
+            if (!GetWindowRect(taskbar, out rect))
+                return false;
+            dpiScale = GetDpiScale(taskbar);
+            return rect.Width > 0 && rect.Height > 0;
+        }
+
+        public static bool IsTaskbarHiddenOrAutoHidden(RECT taskbarRect)
+        {
+            IntPtr taskbar = GetTaskbarHandle();
+            if (taskbar == IntPtr.Zero || !IsWindowVisible(taskbar))
+                return true;
+
+            IntPtr monitor = MonitorFromWindow(taskbar, MONITOR_DEFAULTTOPRIMARY);
+            if (monitor == IntPtr.Zero) return false;
+
+            MONITORINFO mi = new MONITORINFO();
+            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            if (!GetMonitorInfo(monitor, ref mi))
+                return false;
+
+            // If taskbar slid off the bottom edge (auto-hide)
+            if (taskbarRect.Top >= mi.rcMonitor.Bottom - 4)
+                return true;
+
+            // If taskbar slid off top/left/right edges
+            if (taskbarRect.Bottom <= mi.rcMonitor.Top + 4)
+                return true;
+
+            return false;
+        }
+
+        public static bool IsFullscreenAppOnPrimaryMonitor(IntPtr ownWidgetHwnd, IntPtr ownFlyoutHwnd)
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return false;
+                if (fg == ownWidgetHwnd || fg == ownFlyoutHwnd) return false;
+
+                IntPtr taskbar = GetTaskbarHandle();
+                if (fg == taskbar) return false;
+
+                StringBuilder cls = new StringBuilder(256);
+                GetClassName(fg, cls, cls.Capacity);
+                string className = cls.ToString();
+
+                // Ignore desktop, taskbar, and shell flyouts
+                if (className == "Progman" ||
+                    className == "WorkerW" ||
+                    className == "Shell_TrayWnd" ||
+                    className == "Shell_SecondaryTrayWnd" ||
+                    className == "Windows.UI.Core.CoreWindow" ||
+                    className == "XamlExplorerHostIslandWindow" ||
+                    className == "MultitaskingViewFrame")
+                {
+                    return false;
+                }
+
+                RECT fgRect;
+                if (!GetWindowRect(fg, out fgRect))
+                    return false;
+
+                IntPtr mon = MonitorFromWindow(taskbar != IntPtr.Zero ? taskbar : fg, MONITOR_DEFAULTTOPRIMARY);
+                MONITORINFO mi = new MONITORINFO();
+                mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+                if (!GetMonitorInfo(mon, ref mi))
+                    return false;
+
+                // Only count as fullscreen if foreground window completely covers the primary monitor
+                bool coversMonitor =
+                    fgRect.Left <= mi.rcMonitor.Left + 2 &&
+                    fgRect.Top <= mi.rcMonitor.Top + 2 &&
+                    fgRect.Right >= mi.rcMonitor.Right - 2 &&
+                    fgRect.Bottom >= mi.rcMonitor.Bottom - 2;
+
+                return coversMonitor;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void EnsureAboveTaskbar(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+
+        public static void BringProcessWindowToFront(string[] processNames)
+        {
+            if (processNames == null || processNames.Length == 0) return;
+            foreach (string name in processNames)
+            {
+                try
+                {
+                    Process[] procs = Process.GetProcessesByName(name);
+                    try
+                    {
+                        foreach (Process p in procs)
+                        {
+                            IntPtr mainHwnd = p.MainWindowHandle;
+                            if (mainHwnd != IntPtr.Zero && IsWindow(mainHwnd))
+                            {
+                                if (IsIconic(mainHwnd))
+                                    ShowWindow(mainHwnd, SW_RESTORE);
+                                SetForegroundWindow(mainHwnd);
+                                return;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        foreach (Process p in procs)
+                        {
+                            try { p.Dispose(); } catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+}
