@@ -48,7 +48,6 @@ namespace TaskbarMedia
             btn.CornerRadius = new CornerRadius(size / 2.0);
             btn.Background = isFilledCircle ? circleFill : Brushes.Transparent;
             btn.Cursor = Cursors.Hand;
-            btn.ToolTip = tooltip;
             btn.RenderTransformOrigin = new Point(0.5, 0.5);
             ScaleTransform scale = new ScaleTransform(1.0, 1.0);
             btn.RenderTransform = scale;

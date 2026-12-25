@@ -139,7 +139,6 @@ namespace TaskbarMedia
             artContainer.Height = 82;
             artContainer.Margin = new Thickness(0, 0, 12, 0);
             artContainer.Cursor = Cursors.Hand;
-            artContainer.ToolTip = "Doble clic para abrir la app";
             artContainer.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 if (e.ClickCount >= 2)
@@ -342,7 +341,6 @@ namespace TaskbarMedia
             _volSlider.ValueChanged += delegate(double val)
             {
                 AudioVolume.SetVolume(_snapshot.ProcessNames, (float)val);
-                UpdateVolumeTooltip((float)val, false, _snapshot.SourceName);
             };
             Grid.SetColumn(_volSlider, 1);
             volRow.Children.Add(_volSlider);
@@ -533,21 +531,17 @@ namespace TaskbarMedia
             _glowBrush.GradientStops[0].Color = glowColor;
 
             _titleText.Text = _snapshot.Title;
-            _titleText.ToolTip = _snapshot.Title;
             _artistText.Text = _snapshot.Artist;
             _artistText.Foreground = new SolidColorBrush(_currentAccent);
-            _artistText.ToolTip = _snapshot.Artist;
 
             if (_snapshot.SessionCount > 1)
             {
                 _sourceText.Text = string.Format("{0}  {1}/{2} ▾",
                     _snapshot.SourceName, _snapshot.ActiveSessionIndex + 1, _snapshot.SessionCount);
-                _sourceChip.ToolTip = "Clic para cambiar entre apps con multimedia";
             }
             else
             {
                 _sourceText.Text = _snapshot.SourceName;
-                _sourceChip.ToolTip = "Clic para ir a " + _snapshot.SourceName;
             }
 
             _artFrame.Background = new SolidColorBrush(Color.FromArgb(0x30, _currentAccent.R, _currentAccent.G, _currentAccent.B));
@@ -572,7 +566,6 @@ namespace TaskbarMedia
             _playPauseBtn.Background = new SolidColorBrush(_currentAccent);
             _playPausePath.Data = _snapshot.IsPlaying ? UiHelpers.PauseGeometry : UiHelpers.PlayGeometry;
             _playPausePath.Fill = new SolidColorBrush(iconFg);
-            _playPauseBtn.ToolTip = _snapshot.IsPlaying ? "Pausar" : "Reproducir";
 
             _volSlider.AccentColor = _currentAccent;
             _progressControl.AccentColor = _currentAccent;
@@ -652,17 +645,6 @@ namespace TaskbarMedia
             _volSlider.Value = vol.Level;
             _volSlider.IsMuted = vol.IsMuted;
             _volIconPath.Data = (vol.IsMuted || vol.Level <= 0.005f) ? UiHelpers.VolumeMuteGeometry : UiHelpers.VolumeGeometry;
-            UpdateVolumeTooltip(vol.Level, vol.IsMuted, vol.IsPerApp ? _snapshot.SourceName : "Sistema");
-        }
-
-        private void UpdateVolumeTooltip(float level, bool muted, string target)
-        {
-            int pct = (int)Math.Round(level * 100);
-            string tip = muted
-                ? string.Format("Volumen ({0}): Silenciado", target)
-                : string.Format("Volumen ({0}): {1}%", target, pct);
-            _volIconBtn.ToolTip = tip;
-            _volSlider.ToolTip = tip;
         }
 
         public void ShutdownClean()

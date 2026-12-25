@@ -358,14 +358,8 @@ namespace TaskbarMedia
                     _playPauseBtn.Background = new SolidColorBrush(_currentAccent);
                     _playPausePath.Data = snap.IsPlaying ? UiHelpers.PauseGeometry : UiHelpers.PlayGeometry;
                     _playPausePath.Fill = new SolidColorBrush(iconFg);
-                    _playPauseBtn.ToolTip = snap.IsPlaying ? "Pausar" : "Reproducir";
 
                     _progressBar.Fill = new SolidColorBrush(_currentAccent);
-
-                    string tip = snap.Title + "\n" + snap.Artist + "\nFuente: " + snap.SourceName +
-                                 "\n(Clic para expandir · Rueda para volumen)";
-                    _infoArea.ToolTip = tip;
-                    _artHolder.ToolTip = tip;
                 }
 
                 UpdateProgressBar();
