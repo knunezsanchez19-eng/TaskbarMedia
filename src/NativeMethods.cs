@@ -21,6 +21,7 @@ namespace TaskbarMedia
     internal static class NativeMethods
     {
         public const int GWL_EXSTYLE = -20;
+        public const int GWLP_HWNDPARENT = -8;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const int WS_EX_NOACTIVATE = 0x08000000;
         public const int WS_EX_TOPMOST = 0x00000008;
@@ -244,6 +245,19 @@ namespace TaskbarMedia
             return false;
         }
 
+        public static void SetTaskbarOwner(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+            IntPtr taskbar = GetTaskbarHandle();
+            if (taskbar == IntPtr.Zero || !IsWindow(taskbar)) return;
+
+            IntPtr currentOwner = new IntPtr(GetWindowLongPtr(hwnd, GWLP_HWNDPARENT));
+            if (currentOwner != taskbar)
+            {
+                SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, taskbar.ToInt64());
+            }
+        }
+
         public static bool IsFullscreenAppOnPrimaryMonitor(IntPtr ownWidgetHwnd, IntPtr ownFlyoutHwnd)
         {
             try
@@ -265,11 +279,40 @@ namespace TaskbarMedia
                     className == "Shell_TrayWnd" ||
                     className == "Shell_SecondaryTrayWnd" ||
                     className == "Windows.UI.Core.CoreWindow" ||
+                    className == "Windows.UI.Input.InputSite.WindowClass" ||
                     className == "XamlExplorerHostIslandWindow" ||
-                    className == "MultitaskingViewFrame")
+                    className == "Xaml_WindowedPopupClass" ||
+                    className == "TopLevelWindowForOverflowXamlIsland" ||
+                    className == "MultitaskingViewFrame" ||
+                    className == "ForegroundStaging")
                 {
                     return false;
                 }
+
+                // Ignore Windows shell host processes (Start menu, Search, Taskbar, Action Center, Lock, etc.)
+                try
+                {
+                    uint fgPid;
+                    GetWindowThreadProcessId(fg, out fgPid);
+                    if (fgPid != 0)
+                    {
+                        using (Process p = Process.GetProcessById((int)fgPid))
+                        {
+                            string procName = (p.ProcessName ?? "").ToLowerInvariant();
+                            if (procName == "explorer" ||
+                                procName == "startmenuexperiencehost" ||
+                                procName == "searchhost" ||
+                                procName == "shellexperiencehost" ||
+                                procName == "shellhost" ||
+                                procName == "textinputhost" ||
+                                procName == "lockapp")
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                catch { }
 
                 RECT fgRect;
                 if (!GetWindowRect(fg, out fgRect))
@@ -299,6 +342,7 @@ namespace TaskbarMedia
         public static void EnsureAboveTaskbar(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+            SetTaskbarOwner(hwnd);
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
 

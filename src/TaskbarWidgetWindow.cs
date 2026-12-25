@@ -78,7 +78,7 @@ namespace TaskbarMedia
             _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
 
             _anchorTimer = new DispatcherTimer();
-            _anchorTimer.Interval = TimeSpan.FromMilliseconds(400);
+            _anchorTimer.Interval = TimeSpan.FromMilliseconds(250);
             _anchorTimer.Tick += OnAnchorTick;
 
             _hoverOpenTimer = new DispatcherTimer();
@@ -309,6 +309,7 @@ namespace TaskbarMedia
         {
             _hwnd = new WindowInteropHelper(this).Handle;
             NativeMethods.ApplyOverlayWindowStyles(_hwnd, true);
+            NativeMethods.SetTaskbarOwner(_hwnd);
             _hwndSource = HwndSource.FromHwnd(_hwnd);
             if (_hwndSource != null)
                 _hwndSource.AddHook(WndProc);
@@ -318,6 +319,7 @@ namespace TaskbarMedia
         {
             if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
             {
+                NativeMethods.SetTaskbarOwner(_hwnd);
                 RepositionOnTaskbar();
             }
             return IntPtr.Zero;
