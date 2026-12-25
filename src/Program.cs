@@ -206,6 +206,13 @@ namespace TaskbarMedia
             AddColorOption(colorMenu, "Violeta", "purple");
             menu.Items.Add(colorMenu);
 
+            // Position submenu
+            Forms.ToolStripMenuItem posMenu = new Forms.ToolStripMenuItem("Posición en barra");
+            AddPositionOption(posMenu, "Izquierda", "left");
+            AddPositionOption(posMenu, "Centro", "center");
+            AddPositionOption(posMenu, "Derecha", "right");
+            menu.Items.Add(posMenu);
+
             // Width submenu
             Forms.ToolStripMenuItem sizeMenu = new Forms.ToolStripMenuItem("Tamaño en barra");
             AddSizeOption(sizeMenu, "Compacto (240 px)", 240);
@@ -257,6 +264,23 @@ namespace TaskbarMedia
                 {
                     _widget.RefreshThemeAndSize();
                     _flyout.ApplySnapshot(_latestSnapshot);
+                }));
+            };
+            parent.DropDownItems.Add(mi);
+        }
+
+        private static void AddPositionOption(Forms.ToolStripMenuItem parent, string label, string position)
+        {
+            Forms.ToolStripMenuItem mi = new Forms.ToolStripMenuItem(label);
+            mi.Checked = (_settings.WidgetPosition == position);
+            mi.Click += delegate(object s, EventArgs e)
+            {
+                _settings.WidgetPosition = position;
+                _settings.Save();
+                _app.Dispatcher.BeginInvoke(new Action(delegate()
+                {
+                    _flyout.HideCard();
+                    _widget.RefreshThemeAndSize();
                 }));
             };
             parent.DropDownItems.Add(mi);
@@ -323,6 +347,12 @@ namespace TaskbarMedia
                 AddWpfColorOption(colorMenu, "Violeta", "purple");
                 cm.Items.Add(colorMenu);
 
+                MenuItem posMenu = new MenuItem { Header = "Posición en barra" };
+                AddWpfPositionOption(posMenu, "Izquierda", "left");
+                AddWpfPositionOption(posMenu, "Centro", "center");
+                AddWpfPositionOption(posMenu, "Derecha", "right");
+                cm.Items.Add(posMenu);
+
                 MenuItem sizeMenu = new MenuItem { Header = "Tamaño en barra" };
                 AddWpfSizeOption(sizeMenu, "Compacto (240 px)", 240);
                 AddWpfSizeOption(sizeMenu, "Normal (292 px)", 292);
@@ -364,6 +394,19 @@ namespace TaskbarMedia
                 _settings.Save();
                 _widget.RefreshThemeAndSize();
                 _flyout.ApplySnapshot(_latestSnapshot);
+            };
+            parent.Items.Add(mi);
+        }
+
+        private static void AddWpfPositionOption(MenuItem parent, string label, string position)
+        {
+            MenuItem mi = new MenuItem { Header = label, IsChecked = (_settings.WidgetPosition == position) };
+            mi.Click += delegate(object o, RoutedEventArgs ev)
+            {
+                _settings.WidgetPosition = position;
+                _settings.Save();
+                _flyout.HideCard();
+                _widget.RefreshThemeAndSize();
             };
             parent.Items.Add(mi);
         }

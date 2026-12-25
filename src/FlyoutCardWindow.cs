@@ -453,13 +453,26 @@ namespace TaskbarMedia
         {
             if (!_snapshot.HasMedia) return;
 
-            double targetLeft = Math.Max(4, widgetRectDip.Left - 4);
+            string pos = _settings.WidgetPosition ?? "left";
+            double targetLeft;
+            if (pos == "center")
+            {
+                targetLeft = widgetRectDip.Left + (widgetRectDip.Width - Width) / 2.0;
+            }
+            else if (pos == "right")
+            {
+                targetLeft = widgetRectDip.Right - Width + 4.0;
+            }
+            else
+            {
+                targetLeft = widgetRectDip.Left - 4.0;
+            }
             double targetTop = widgetRectDip.Top - Height + 2;
 
-            // Clamp vertically above screen bottom/top
+            // Clamp vertically and horizontally inside work area
             double workLeft = SystemParameters.WorkArea.Left;
             double workRight = SystemParameters.WorkArea.Right;
-            if (targetLeft + Width > workRight) targetLeft = workRight - Width;
+            if (targetLeft + Width > workRight + 4) targetLeft = workRight - Width + 4;
             if (targetLeft < workLeft - 4) targetLeft = workLeft - 4;
             if (targetTop < 8) targetTop = 8;
 

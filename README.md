@@ -1,6 +1,6 @@
 # TaskbarMedia
 
-Widget ligero de controles multimedia para el **lado izquierdo de la barra de tareas de Windows 11**, compatible con **Spotify** y **videos/audio del navegador** (Brave, Chrome, Edge, Firefox, Opera, Vivaldi, Arc, etc.).
+Widget ligero de controles multimedia para la **barra de tareas de Windows 10 (1809+) y Windows 11**, compatible con **Spotify** y **videos/audio del navegador** (Brave, Chrome, Edge, Firefox, Opera, Vivaldi, Arc, etc.).
 
 Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — **sin Electron, sin WebView2, sin dependencias externas**.
 
@@ -21,6 +21,7 @@ Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — 
   - **Doble clic** en la carátula para traer la app al frente.
 - **Menú contextual (clic derecho en el widget o icono de bandeja):**
   - Cambiar reproductor activo.
+  - **Posición en barra** (`Izquierda`, `Centro`, `Derecha` — ideal para Windows 10 o barras con iconos a la izquierda; en `Derecha` se ubica automáticamente junto a la bandeja del sistema sin tapar el reloj).
   - Color de acento (`Dinámico`, `Rosa`, `Verde Spotify`, `Cian`, `Violeta`).
   - Tamaño en barra (`Compacto 240 px`, `Normal 292 px`, `Amplio 348 px`).
   - Ocultar temporalmente / Mostrar.
@@ -29,9 +30,9 @@ Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — 
 ## Rendimiento
 Optimizado con renderizado ligero de WPF (`RenderMode.SoftwareOnly`), sombra multicapa sin `DropShadowEffect`, caché de metadatos WinRT y limpieza estricta de handles:
 - **CPU:** `~0%` en reposo
-- **RAM:** `~76 MB` Working Set (`~47 MB` privada)
-- **Handles:** `~500`
-- **Binario:** `~85 KB` portátil
+- **RAM:** `~65–76 MB` Working Set (`~47 MB` privada)
+- **Handles:** `~450–500`
+- **Binario:** `~86 KB` portátil
 
 ## Compilación
 Requiere únicamente Windows 10/11 (usa `csc.exe` de .NET Framework 4.x incluido en el sistema):

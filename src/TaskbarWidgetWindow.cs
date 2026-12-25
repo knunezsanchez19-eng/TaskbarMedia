@@ -429,15 +429,50 @@ namespace TaskbarMedia
             _lastDpiScale = dpi;
             double tbLeftDip = tb.Left / dpi;
             double tbTopDip = tb.Top / dpi;
+            double tbRightDip = tb.Right / dpi;
             double tbWidthDip = tb.Width / dpi;
             double tbHeightDip = tb.Height / dpi;
 
-            // Keep crisp spacing and never collide with centered Windows 11 icons
-            double maxAllowedWidth = Math.Max(190, Math.Min(400, (tbWidthDip * 0.5) - 270));
-            double targetW = Math.Min(_settings.WidgetWidth, maxAllowedWidth);
-            double targetH = Math.Max(30, Math.Min(40, tbHeightDip - 10));
+            string pos = _settings.WidgetPosition ?? "left";
 
-            double targetLeft = tbLeftDip + 8;
+            // Adapt height cleanly for both Windows 10 (40px) and Windows 11 (48px) taskbars
+            double marginV = tbHeightDip <= 42.0 ? 6.0 : 10.0;
+            double targetH = Math.Max(30.0, Math.Min(40.0, tbHeightDip - marginV));
+
+            double maxAllowedWidth;
+            if (pos == "left")
+                maxAllowedWidth = Math.Max(190.0, Math.Min(400.0, (tbWidthDip * 0.5) - 270.0));
+            else
+                maxAllowedWidth = Math.Max(190.0, Math.Min(400.0, tbWidthDip * 0.4));
+
+            double targetW = Math.Min(_settings.WidgetWidth, maxAllowedWidth);
+
+            double targetLeft;
+            if (pos == "center")
+            {
+                targetLeft = tbLeftDip + (tbWidthDip - targetW) / 2.0;
+            }
+            else if (pos == "right")
+            {
+                RECT trayRect;
+                if (NativeMethods.TryGetTrayNotifyRect(out trayRect))
+                {
+                    targetLeft = (trayRect.Left / dpi) - targetW - 8.0;
+                }
+                else
+                {
+                    targetLeft = tbRightDip - targetW - 220.0;
+                }
+            }
+            else
+            {
+                targetLeft = tbLeftDip + 8.0;
+            }
+
+            // Clamp safely within taskbar bounds
+            if (targetLeft < tbLeftDip + 4.0) targetLeft = tbLeftDip + 4.0;
+            if (targetLeft + targetW > tbRightDip - 4.0) targetLeft = tbRightDip - targetW - 4.0;
+
             double targetTop = tbTopDip + (tbHeightDip - targetH) / 2.0;
 
             if (Math.Abs(Width - targetW) > 0.5) Width = targetW;

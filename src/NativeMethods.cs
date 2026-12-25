@@ -202,6 +202,23 @@ namespace TaskbarMedia
             return rect.Width > 0 && rect.Height > 0;
         }
 
+        public static bool TryGetTrayNotifyRect(out RECT trayRect)
+        {
+            trayRect = new RECT();
+            IntPtr taskbar = GetTaskbarHandle();
+            if (taskbar == IntPtr.Zero || !IsWindow(taskbar))
+                return false;
+
+            IntPtr tray = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
+            if (tray == IntPtr.Zero || !IsWindow(tray))
+                return false;
+
+            if (!GetWindowRect(tray, out trayRect))
+                return false;
+
+            return trayRect.Width > 0 && trayRect.Height > 0;
+        }
+
         public static bool IsTaskbarHiddenOrAutoHidden(RECT taskbarRect)
         {
             IntPtr taskbar = GetTaskbarHandle();
