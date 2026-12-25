@@ -207,7 +207,9 @@ namespace TaskbarMedia
             menu.Items.Add(colorMenu);
 
             // Position submenu
+            string autoLabel = GetAutoPositionMenuLabel();
             Forms.ToolStripMenuItem posMenu = new Forms.ToolStripMenuItem("Posición en barra");
+            AddPositionOption(posMenu, autoLabel, "auto");
             AddPositionOption(posMenu, "Izquierda", "left");
             AddPositionOption(posMenu, "Centro", "center");
             AddPositionOption(posMenu, "Derecha", "right");
@@ -267,6 +269,13 @@ namespace TaskbarMedia
                 }));
             };
             parent.DropDownItems.Add(mi);
+        }
+
+        private static string GetAutoPositionMenuLabel()
+        {
+            string detected = NativeMethods.DetectAutoWidgetPosition();
+            string name = detected == "center" ? "Centro" : "Izquierda";
+            return "Automático (" + name + ")";
         }
 
         private static void AddPositionOption(Forms.ToolStripMenuItem parent, string label, string position)
@@ -348,6 +357,7 @@ namespace TaskbarMedia
                 cm.Items.Add(colorMenu);
 
                 MenuItem posMenu = new MenuItem { Header = "Posición en barra" };
+                AddWpfPositionOption(posMenu, GetAutoPositionMenuLabel(), "auto");
                 AddWpfPositionOption(posMenu, "Izquierda", "left");
                 AddWpfPositionOption(posMenu, "Centro", "center");
                 AddWpfPositionOption(posMenu, "Derecha", "right");

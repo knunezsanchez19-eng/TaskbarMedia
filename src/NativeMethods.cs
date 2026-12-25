@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using Microsoft.Win32;
 
 namespace TaskbarMedia
 {
@@ -243,6 +244,90 @@ namespace TaskbarMedia
                 return true;
 
             return false;
+        }
+
+        private static int _cachedWindowsBuild = -1;
+        private static DateTime _lastAutoPosCheckUtc = DateTime.MinValue;
+        private static string _cachedAutoPos = "left";
+
+        public static int GetWindowsBuildNumber()
+        {
+            if (_cachedWindowsBuild > 0) return _cachedWindowsBuild;
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", false))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("CurrentBuildNumber");
+                        int build;
+                        if (val != null && int.TryParse(val.ToString(), out build) && build > 0)
+                        {
+                            _cachedWindowsBuild = build;
+                            return build;
+                        }
+                    }
+                }
+            }
+            catch { }
+            _cachedWindowsBuild = 22000;
+            return _cachedWindowsBuild;
+        }
+
+        // Detects where taskbar icons live and picks the matching open slot:
+        // - Windows 10 (build < 22000): icons are on the left -> place widget in "center"
+        // - Windows 11 with TaskbarAl == 0 (left-aligned icons) -> place widget in "center"
+        // - Windows 11 with TaskbarAl == 1 (centered icons, default) -> place widget in "left"
+        public static string DetectAutoWidgetPosition()
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastAutoPosCheckUtc).TotalSeconds < 2.0)
+                return _cachedAutoPos;
+
+            _lastAutoPosCheckUtc = now;
+            string result = "left";
+
+            try
+            {
+                int build = GetWindowsBuildNumber();
+                if (build < 22000)
+                {
+                    result = "center";
+                }
+                else
+                {
+                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", false))
+                    {
+                        if (key != null)
+                        {
+                            object align = key.GetValue("TaskbarAl");
+                            if (align != null)
+                            {
+                                int al = Convert.ToInt32(align);
+                                result = (al == 0) ? "center" : "left";
+                            }
+                            else
+                            {
+                                result = "left";
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                result = "left";
+            }
+
+            _cachedAutoPos = result;
+            return result;
+        }
+
+        public static string ResolveEffectivePosition(string configuredPosition)
+        {
+            if (configuredPosition == "left" || configuredPosition == "center" || configuredPosition == "right")
+                return configuredPosition;
+            return DetectAutoWidgetPosition();
         }
 
         public static void SetTaskbarOwner(IntPtr hwnd)

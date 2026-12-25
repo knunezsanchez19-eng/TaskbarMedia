@@ -453,7 +453,7 @@ namespace TaskbarMedia
         {
             if (!_snapshot.HasMedia) return;
 
-            string pos = _settings.WidgetPosition ?? "left";
+            string pos = NativeMethods.ResolveEffectivePosition(_settings.WidgetPosition);
             double targetLeft;
             if (pos == "center")
             {

@@ -21,7 +21,7 @@ Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — 
   - **Doble clic** en la carátula para traer la app al frente.
 - **Menú contextual (clic derecho en el widget o icono de bandeja):**
   - Cambiar reproductor activo.
-  - **Posición en barra** (`Izquierda`, `Centro`, `Derecha` — ideal para Windows 10 o barras con iconos a la izquierda; en `Derecha` se ubica automáticamente junto a la bandeja del sistema sin tapar el reloj).
+  - **Posición en barra** (`Automático`, `Izquierda`, `Centro`, `Derecha`): en modo `Automático` detecta dónde están los iconos del sistema (Windows 11 centrado → coloca el widget a la `Izquierda`; Windows 11 con iconos a la izquierda o Windows 10 → lo coloca en el `Centro`). En `Derecha` se ubica junto a la bandeja del sistema sin tapar el reloj.
   - Color de acento (`Dinámico`, `Rosa`, `Verde Spotify`, `Cian`, `Violeta`).
   - Tamaño en barra (`Compacto 240 px`, `Normal 292 px`, `Amplio 348 px`).
   - Ocultar temporalmente / Mostrar.

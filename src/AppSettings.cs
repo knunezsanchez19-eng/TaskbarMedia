@@ -15,7 +15,7 @@ namespace TaskbarMedia
 
         public string AccentMode = "dynamic"; // dynamic, pink, green, blue, purple
         public int WidgetWidth = 292;         // 240, 292, 348
-        public string WidgetPosition = "left"; // left, center, right
+        public string WidgetPosition = "auto"; // auto, left, center, right
         public bool ManuallyHidden = false;
 
         private static string SettingsPath
@@ -77,7 +77,7 @@ namespace TaskbarMedia
                         if (int.TryParse(val, out w) && w >= 200 && w <= 460)
                             s.WidgetWidth = w;
                     }
-                    else if (key == "WidgetPosition" && (val == "left" || val == "center" || val == "right"))
+                    else if (key == "WidgetPosition" && (val == "auto" || val == "left" || val == "center" || val == "right"))
                     {
                         s.WidgetPosition = val;
                     }

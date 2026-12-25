@@ -435,7 +435,7 @@ namespace TaskbarMedia
             double tbWidthDip = tb.Width / dpi;
             double tbHeightDip = tb.Height / dpi;
 
-            string pos = _settings.WidgetPosition ?? "left";
+            string pos = NativeMethods.ResolveEffectivePosition(_settings.WidgetPosition);
 
             // Adapt height cleanly for both Windows 10 (40px) and Windows 11 (48px) taskbars
             double marginV = tbHeightDip <= 42.0 ? 6.0 : 10.0;
