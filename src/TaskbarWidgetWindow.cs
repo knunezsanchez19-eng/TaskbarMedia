@@ -89,7 +89,8 @@ namespace TaskbarMedia
         private void OnHoverOpenTick(object sender, EventArgs e)
         {
             _hoverOpenTimer.Stop();
-            if (!_hasActiveMedia || !_isVisibleTarget || !IsMouseOver) return;
+            if (!_hasActiveMedia || !_isVisibleTarget) return;
+            if (!_artHolder.IsMouseOver && !_infoArea.IsMouseOver) return;
             if (IsFlyoutOpen != null && IsFlyoutOpen()) return;
             if (HoverOpenFlyoutRequested != null)
                 HoverOpenFlyoutRequested();
@@ -117,16 +118,11 @@ namespace TaskbarMedia
                 }
             };
 
-            // Hover highlight on border + 1s hover-to-expand trigger
+            // Hover highlight on border (expand timer is attached only to album art & center info area)
             _rootPill.MouseEnter += delegate(object s, MouseEventArgs e)
             {
                 _rootPill.Background = new SolidColorBrush(Color.FromArgb(0xEE, 0x1E, 0x1A, 0x24));
                 _rootPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x80, _currentAccent.R, _currentAccent.G, _currentAccent.B));
-                if (_hasActiveMedia && (IsFlyoutOpen == null || !IsFlyoutOpen()))
-                {
-                    _hoverOpenTimer.Stop();
-                    _hoverOpenTimer.Start();
-                }
             };
             _rootPill.MouseLeave += delegate(object s, MouseEventArgs e)
             {
@@ -174,6 +170,8 @@ namespace TaskbarMedia
 
             _artHolder.Child = artInner;
             _artHolder.MouseLeftButtonDown += OnInfoAreaClick;
+            _artHolder.MouseEnter += OnExpandAreaMouseEnter;
+            _artHolder.MouseLeave += OnExpandAreaMouseLeave;
             Grid.SetColumn(_artHolder, 0);
             row.Children.Add(_artHolder);
 
@@ -184,6 +182,8 @@ namespace TaskbarMedia
             _infoArea.VerticalAlignment = VerticalAlignment.Center;
             _infoArea.Margin = new Thickness(0, 0, 6, 0);
             _infoArea.MouseLeftButtonDown += OnInfoAreaClick;
+            _infoArea.MouseEnter += OnExpandAreaMouseEnter;
+            _infoArea.MouseLeave += OnExpandAreaMouseLeave;
 
             StackPanel textStack = new StackPanel();
             textStack.VerticalAlignment = VerticalAlignment.Center;
@@ -254,6 +254,23 @@ namespace TaskbarMedia
             _contentClipGrid.Children.Add(_progressBar);
 
             Content = _rootPill;
+        }
+
+        private void OnExpandAreaMouseEnter(object sender, MouseEventArgs e)
+        {
+            if (_hasActiveMedia && (IsFlyoutOpen == null || !IsFlyoutOpen()))
+            {
+                _hoverOpenTimer.Stop();
+                _hoverOpenTimer.Start();
+            }
+        }
+
+        private void OnExpandAreaMouseLeave(object sender, MouseEventArgs e)
+        {
+            if (!_artHolder.IsMouseOver && !_infoArea.IsMouseOver)
+            {
+                _hoverOpenTimer.Stop();
+            }
         }
 
         private void OnInfoAreaClick(object sender, MouseButtonEventArgs e)
