@@ -25,6 +25,8 @@ namespace TaskbarMedia
         public static readonly Geometry MusicNoteGeometry = Geometry.Parse("M 9,15.5 A 2.5,2.5 0 1 1 6.5,13 A 2.5,2.5 0 0 1 9,15.5 Z M 17,13.5 A 2.5,2.5 0 1 1 14.5,11 A 2.5,2.5 0 0 1 17,13.5 Z M 9,15.5 L 9,5 L 17,3.5 L 17,13.5");
         // Shuffle crossed-arrows icon (rendered with Stroke)
         public static readonly Geometry ShuffleGeometry = Geometry.Parse("M 2,5 L 6,5 C 8.5,5 9.5,15 12,15 L 17,15 M 14.5,12.5 L 17.5,15 L 14.5,17.5 M 2,15 L 6,15 C 7.2,15 7.9,13.2 8.7,11.2 M 10.6,6.8 C 11.2,5.6 11.6,5 12,5 L 17,5 M 14.5,2.5 L 17.5,5 L 14.5,7.5");
+        // Queue / playback list icon (3 horizontal lines with tiny play marker)
+        public static readonly Geometry QueueGeometry = Geometry.Parse("M 3,4.5 L 17,4.5 M 3,9.5 L 17,9.5 M 3,14.5 L 11,14.5 M 14,12.5 L 17.5,14.5 L 14,16.5 Z");
 
         public static string FormatTime(TimeSpan t)
         {

@@ -1,6 +1,12 @@
 using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Threading.Tasks;
 using System.Windows;
+using Stream = System.IO.Stream;
+using MemoryStream = System.IO.MemoryStream;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -28,6 +34,19 @@ namespace TaskbarMedia
         private TextBlock _artistText;
         private Border _sourceChip;
         private TextBlock _sourceText;
+        private Border _queueChip;
+        private Path _queueChipIcon;
+        private TextBlock _queueChipText;
+        private Border _queuePanel;
+        private TextBlock _queueCountText;
+        private StackPanel _queueListStack;
+        private bool _queueExpanded;
+        private double _anchorBottomDip;
+        private readonly Dictionary<string, BitmapImage> _queueArtCache = new Dictionary<string, BitmapImage>(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<KeyValuePair<Image, Path>>> _queueArtWaiters =
+            new Dictionary<string, List<KeyValuePair<Image, Path>>>(StringComparer.Ordinal);
+        private const double CollapsedHeight = 194;
+        private const double ExpandedHeight = 414;
         private Border _shuffleBtn;
         private Path _shufflePath;
         private Ellipse _shuffleDot;
@@ -134,8 +153,9 @@ namespace TaskbarMedia
             inner.Margin = new Thickness(16, 16, 16, 13);
             inner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Main content row
             inner.RowDefinitions.Add(new RowDefinition { Height = new GridLength(14) }); // Gap
-            inner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Wavy progress bar
+            inner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Straight progress bar
             inner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Timestamps
+            inner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Expandable Spotify queue panel
             _card.Child = inner;
 
             // TOP ROW: Art | Title+Artist+Chip | Controls+Volume
@@ -267,7 +287,65 @@ namespace TaskbarMedia
             _sourceText.FontWeight = FontWeights.Medium;
             _sourceText.Foreground = new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF));
             _sourceChip.Child = _sourceText;
-            meta.Children.Add(_sourceChip);
+
+            StackPanel chipRow = new StackPanel();
+            chipRow.Orientation = Orientation.Horizontal;
+            chipRow.Children.Add(_sourceChip);
+
+            // Queue chip (visible ONLY when Spotify is connected via Spicetify bridge)
+            _queueChip = new Border();
+            _queueChip.CornerRadius = new CornerRadius(8);
+            _queueChip.Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+            _queueChip.Padding = new Thickness(7, 2.5, 8, 2.5);
+            _queueChip.Margin = new Thickness(6, 0, 0, 0);
+            _queueChip.Cursor = Cursors.Hand;
+            _queueChip.Visibility = Visibility.Collapsed;
+
+            StackPanel qChipInner = new StackPanel();
+            qChipInner.Orientation = Orientation.Horizontal;
+            qChipInner.VerticalAlignment = VerticalAlignment.Center;
+
+            _queueChipIcon = new Path();
+            _queueChipIcon.Data = UiHelpers.QueueGeometry;
+            _queueChipIcon.Stroke = new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF));
+            _queueChipIcon.Fill = new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF));
+            _queueChipIcon.StrokeThickness = 1.4;
+            _queueChipIcon.StrokeStartLineCap = PenLineCap.Round;
+            _queueChipIcon.StrokeEndLineCap = PenLineCap.Round;
+            _queueChipIcon.Width = 11;
+            _queueChipIcon.Height = 11;
+            _queueChipIcon.Stretch = Stretch.Uniform;
+            _queueChipIcon.Margin = new Thickness(0, 0, 4, 0);
+            _queueChipIcon.VerticalAlignment = VerticalAlignment.Center;
+            qChipInner.Children.Add(_queueChipIcon);
+
+            _queueChipText = new TextBlock();
+            _queueChipText.Text = "Cola";
+            _queueChipText.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+            _queueChipText.FontSize = 10.5;
+            _queueChipText.FontWeight = FontWeights.Medium;
+            _queueChipText.Foreground = new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF));
+            _queueChipText.VerticalAlignment = VerticalAlignment.Center;
+            qChipInner.Children.Add(_queueChipText);
+
+            _queueChip.Child = qChipInner;
+            _queueChip.MouseEnter += delegate(object s, MouseEventArgs e)
+            {
+                if (!_queueExpanded)
+                    _queueChip.Background = new SolidColorBrush(Color.FromArgb(0x3D, 0xFF, 0xFF, 0xFF));
+            };
+            _queueChip.MouseLeave += delegate(object s, MouseEventArgs e)
+            {
+                UpdateQueueChipVisual();
+            };
+            _queueChip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                ToggleQueuePanel();
+            };
+            chipRow.Children.Add(_queueChip);
+
+            meta.Children.Add(chipRow);
 
             Grid.SetColumn(meta, 1);
             topRow.Children.Add(meta);
@@ -486,11 +564,64 @@ namespace TaskbarMedia
             _remainingText.FontSize = 11.0;
             _remainingText.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
             _remainingText.HorizontalAlignment = HorizontalAlignment.Right;
-            _remainingText.Text = "-0:00";
+            _remainingText.Text = "0:00";
             timeRow.Children.Add(_remainingText);
 
             Grid.SetRow(timeRow, 3);
             inner.Children.Add(timeRow);
+
+            // Expandable Spotify playback queue panel (hidden unless user clicks "Cola")
+            _queuePanel = new Border();
+            _queuePanel.Margin = new Thickness(0, 10, 0, 0);
+            _queuePanel.Padding = new Thickness(0, 10, 0, 0);
+            _queuePanel.BorderThickness = new Thickness(0, 1, 0, 0);
+            _queuePanel.BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+            _queuePanel.Visibility = Visibility.Collapsed;
+
+            Grid qLayout = new Grid();
+            qLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            qLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(170) });
+
+            Grid qHeader = new Grid();
+            qHeader.Margin = new Thickness(2, 0, 2, 6);
+            TextBlock qTitle = new TextBlock();
+            qTitle.Text = "Siguiente en cola";
+            qTitle.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+            qTitle.FontSize = 11.5;
+            qTitle.FontWeight = FontWeights.SemiBold;
+            qTitle.Foreground = new SolidColorBrush(Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF));
+            qTitle.HorizontalAlignment = HorizontalAlignment.Left;
+            qHeader.Children.Add(qTitle);
+
+            _queueCountText = new TextBlock();
+            _queueCountText.FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+            _queueCountText.FontSize = 10.0;
+            _queueCountText.Foreground = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+            _queueCountText.HorizontalAlignment = HorizontalAlignment.Right;
+            _queueCountText.VerticalAlignment = VerticalAlignment.Center;
+            qHeader.Children.Add(_queueCountText);
+
+            Grid.SetRow(qHeader, 0);
+            qLayout.Children.Add(qHeader);
+
+            ScrollViewer qScroll = new ScrollViewer();
+            qScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            qScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            qScroll.Template = CreateSleekScrollViewerTemplate();
+            _queueListStack = new StackPanel();
+            qScroll.Content = _queueListStack;
+
+            Grid.SetRow(qScroll, 1);
+            qLayout.Children.Add(qScroll);
+
+            _queuePanel.Child = qLayout;
+            Grid.SetRow(_queuePanel, 4);
+            inner.Children.Add(_queuePanel);
+
+            if (_spotifyBridge != null)
+            {
+                _spotifyBridge.QueueUpdated += OnBridgeQueueUpdated;
+            }
 
             outer.Children.Add(_card);
             Content = outer;
@@ -529,9 +660,8 @@ namespace TaskbarMedia
             TimeSpan dur = _snapshot.GetDuration();
             if (dur <= TimeSpan.Zero) return;
             TimeSpan previewPos = TimeSpan.FromSeconds(dur.TotalSeconds * ratio);
-            TimeSpan rem = dur - previewPos;
             _elapsedText.Text = UiHelpers.FormatTime(previewPos);
-            _remainingText.Text = "-" + UiHelpers.FormatTime(rem);
+            _remainingText.Text = UiHelpers.FormatTime(dur);
         }
 
         private void OnSeekCommitted(double ratio)
@@ -579,6 +709,9 @@ namespace TaskbarMedia
             {
                 targetLeft = widgetRectDip.Left - 4.0;
             }
+            bool wantQueue = _settings.QueueOpen && IsUsingSpotifyBridge();
+            SetQueueExpanded(wantQueue, false);
+
             double targetTop = widgetRectDip.Top - Height + 2;
 
             // Clamp vertically and horizontally inside work area
@@ -589,11 +722,18 @@ namespace TaskbarMedia
             if (targetTop < 8) targetTop = 8;
 
             Left = targetLeft;
+            _anchorBottomDip = widgetRectDip.Top + 2;
             Top = targetTop + 10;
 
             RefreshVolumeUi();
             RefreshShuffleUi();
+            UpdateQueueChipVisual();
             UpdateTimelineUi();
+            if (wantQueue)
+            {
+                RenderQueueItems(_spotifyBridge.GetQueueSnapshot(), true);
+                _spotifyBridge.RequestQueue();
+            }
 
             _openedByHover = openedByHover;
             _mouseOutsideSinceUtc = DateTime.MinValue;
@@ -631,9 +771,244 @@ namespace TaskbarMedia
             fade.Completed += delegate(object s, EventArgs args)
             {
                 if (!_isOpen)
+                {
                     Hide();
+                }
             };
             BeginAnimation(OpacityProperty, fade);
+        }
+
+        private void ToggleQueuePanel()
+        {
+            if (!IsUsingSpotifyBridge()) return;
+            bool expand = !_queueExpanded;
+            _settings.QueueOpen = expand;
+            _settings.Save();
+            SetQueueExpanded(expand, true);
+            if (expand)
+            {
+                RenderQueueItems(_spotifyBridge.GetQueueSnapshot(), true);
+                _spotifyBridge.RequestQueue();
+            }
+        }
+
+        private void SetQueueExpanded(bool expand, bool adjustTop)
+        {
+            _queueExpanded = expand;
+            double newHeight = expand ? ExpandedHeight : CollapsedHeight;
+            _queuePanel.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+            UpdateQueueChipVisual();
+
+            if (Math.Abs(Height - newHeight) > 0.5)
+            {
+                Height = newHeight;
+                if (adjustTop && _anchorBottomDip > 0)
+                {
+                    double newTop = Math.Max(8, _anchorBottomDip - newHeight);
+                    BeginAnimation(TopProperty, null);
+                    Top = newTop;
+                }
+            }
+        }
+
+        private void UpdateQueueChipVisual()
+        {
+            if (_queueChip == null) return;
+            if (!IsUsingSpotifyBridge())
+            {
+                _queueChip.Visibility = Visibility.Collapsed;
+                if (_queueExpanded) SetQueueExpanded(false, true);
+                return;
+            }
+            _queueChip.Visibility = Visibility.Visible;
+            if (_settings.QueueOpen && !_queueExpanded && _isOpen)
+            {
+                SetQueueExpanded(true, true);
+                RenderQueueItems(_spotifyBridge.GetQueueSnapshot(), true);
+                _spotifyBridge.RequestQueue();
+            }
+            if (_queueExpanded)
+            {
+                SolidColorBrush acc = new SolidColorBrush(_currentAccent);
+                acc.Freeze();
+                SolidColorBrush bg = new SolidColorBrush(Color.FromArgb(0x32, _currentAccent.R, _currentAccent.G, _currentAccent.B));
+                bg.Freeze();
+                _queueChip.Background = bg;
+                _queueChipIcon.Stroke = acc;
+                _queueChipIcon.Fill = acc;
+                _queueChipText.Foreground = acc;
+            }
+            else
+            {
+                SolidColorBrush idleBg = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+                idleBg.Freeze();
+                SolidColorBrush idleFg = new SolidColorBrush(Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF));
+                idleFg.Freeze();
+                _queueChip.Background = idleBg;
+                _queueChipIcon.Stroke = idleFg;
+                _queueChipIcon.Fill = idleFg;
+                _queueChipText.Foreground = idleFg;
+            }
+        }
+
+        private void OnBridgeQueueUpdated()
+        {
+            Dispatcher.BeginInvoke(new Action(delegate()
+            {
+                if (_isOpen && _queueExpanded && _spotifyBridge != null)
+                {
+                    RenderQueueItems(_spotifyBridge.GetQueueSnapshot(), false);
+                }
+            }));
+        }
+
+        private void RenderQueueItems(System.Collections.Generic.List<QueueTrackItem> items, bool isLoading)
+        {
+            _queueListStack.Children.Clear();
+            if (items == null || items.Count == 0)
+            {
+                _queueCountText.Text = "";
+                TextBlock empty = new TextBlock();
+                empty.Text = isLoading ? "Cargando cola de Spotify..." : "No hay más canciones en la cola";
+                empty.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+                empty.FontSize = 11.5;
+                empty.Foreground = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+                empty.HorizontalAlignment = HorizontalAlignment.Center;
+                empty.Margin = new Thickness(0, 32, 0, 0);
+                _queueListStack.Children.Add(empty);
+                return;
+            }
+
+            _queueCountText.Text = items.Count + (items.Count == 1 ? " canción" : " canciones");
+            SolidColorBrush titleBrush = Brushes.White;
+            SolidColorBrush artistBrush = new SolidColorBrush(Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF));
+            artistBrush.Freeze();
+            SolidColorBrush numBrush = new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF));
+            numBrush.Freeze();
+            SolidColorBrush accBrush = new SolidColorBrush(_currentAccent);
+            accBrush.Freeze();
+            SolidColorBrush hoverBg = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+            hoverBg.Freeze();
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                QueueTrackItem item = items[i];
+                Border row = new Border();
+                row.CornerRadius = new CornerRadius(7);
+                row.Padding = new Thickness(6, 4.5, 6, 4.5);
+                row.Margin = new Thickness(0, 0, 2, 1);
+                row.Background = Brushes.Transparent;
+                row.Cursor = Cursors.Hand;
+
+                Grid g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                // Album cover thumbnail (28x28 rounded, lazy-loaded in background)
+                Border artBox = new Border();
+                artBox.Width = 28;
+                artBox.Height = 28;
+                artBox.CornerRadius = new CornerRadius(6);
+                artBox.Background = new SolidColorBrush(Color.FromArgb(0x28, _currentAccent.R, _currentAccent.G, _currentAccent.B));
+                artBox.Clip = new RectangleGeometry(new Rect(0, 0, 28, 28), 6, 6);
+                artBox.VerticalAlignment = VerticalAlignment.Center;
+                artBox.HorizontalAlignment = HorizontalAlignment.Left;
+
+                Grid artInner = new Grid();
+                Path noteFallback = new Path();
+                noteFallback.Data = UiHelpers.MusicNoteGeometry;
+                noteFallback.Stroke = new SolidColorBrush(Color.FromArgb(0x90, _currentAccent.R, _currentAccent.G, _currentAccent.B));
+                noteFallback.Fill = noteFallback.Stroke;
+                noteFallback.StrokeThickness = 1.2;
+                noteFallback.Width = 12;
+                noteFallback.Height = 12;
+                noteFallback.Stretch = Stretch.Uniform;
+                noteFallback.HorizontalAlignment = HorizontalAlignment.Center;
+                noteFallback.VerticalAlignment = VerticalAlignment.Center;
+                artInner.Children.Add(noteFallback);
+
+                Image artImg = new Image();
+                artImg.Stretch = Stretch.UniformToFill;
+                RenderOptions.SetBitmapScalingMode(artImg, BitmapScalingMode.HighQuality);
+                artInner.Children.Add(artImg);
+                artBox.Child = artInner;
+
+                if (!string.IsNullOrEmpty(item.ImageUrl))
+                {
+                    BitmapImage cached;
+                    if (_queueArtCache.TryGetValue(item.ImageUrl, out cached) && cached != null)
+                    {
+                        artImg.Source = cached;
+                        noteFallback.Visibility = Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        LoadQueueArtAsync(item.ImageUrl, artImg, noteFallback);
+                    }
+                }
+                Grid.SetColumn(artBox, 0);
+                g.Children.Add(artBox);
+
+                StackPanel sp = new StackPanel();
+                sp.VerticalAlignment = VerticalAlignment.Center;
+                sp.Margin = new Thickness(0, 0, 8, 0);
+                TextBlock t = new TextBlock();
+                t.Text = item.Title;
+                t.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+                t.FontSize = 11.5;
+                t.FontWeight = FontWeights.SemiBold;
+                t.Foreground = titleBrush;
+                t.TextTrimming = TextTrimming.CharacterEllipsis;
+                sp.Children.Add(t);
+
+                if (!string.IsNullOrEmpty(item.Artist))
+                {
+                    TextBlock a = new TextBlock();
+                    a.Text = item.Artist;
+                    a.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+                    a.FontSize = 10.0;
+                    a.Foreground = artistBrush;
+                    a.TextTrimming = TextTrimming.CharacterEllipsis;
+                    sp.Children.Add(a);
+                }
+                Grid.SetColumn(sp, 1);
+                g.Children.Add(sp);
+
+                if (item.DurationSec > 0)
+                {
+                    TextBlock d = new TextBlock();
+                    d.Text = UiHelpers.FormatTime(TimeSpan.FromSeconds(item.DurationSec));
+                    d.FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI");
+                    d.FontSize = 10.0;
+                    d.Foreground = numBrush;
+                    d.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(d, 2);
+                    g.Children.Add(d);
+                }
+
+                row.Child = g;
+                row.MouseEnter += delegate(object s, MouseEventArgs e)
+                {
+                    row.Background = hoverBg;
+                    t.Foreground = accBrush;
+                };
+                row.MouseLeave += delegate(object s, MouseEventArgs e)
+                {
+                    row.Background = Brushes.Transparent;
+                    t.Foreground = titleBrush;
+                };
+                string targetUri = item.Uri;
+                row.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+                {
+                    e.Handled = true;
+                    if (!string.IsNullOrEmpty(targetUri) && _spotifyBridge != null)
+                    {
+                        _spotifyBridge.PlayUri(targetUri);
+                    }
+                };
+                _queueListStack.Children.Add(row);
+            }
         }
 
         public void ApplySnapshot(MediaSnapshot snap)
@@ -698,6 +1073,7 @@ namespace TaskbarMedia
             _progressControl.IsPlaying = _snapshot.IsPlaying;
 
             RefreshShuffleUi();
+            UpdateQueueChipVisual();
             UpdateTimelineUi();
         }
 
@@ -752,20 +1128,18 @@ namespace TaskbarMedia
             if (dur > TimeSpan.Zero)
             {
                 TimeSpan pos = _snapshot.GetInterpolatedPosition();
-                TimeSpan rem = dur - pos;
-                if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
                 _progressControl.Progress = pos.TotalSeconds / dur.TotalSeconds;
                 int elSec = (int)pos.TotalSeconds;
-                int remSec = (int)rem.TotalSeconds;
+                int durSec = (int)dur.TotalSeconds;
                 if (elSec != _lastElapsedSec)
                 {
                     _lastElapsedSec = elSec;
                     _elapsedText.Text = UiHelpers.FormatTime(pos);
                 }
-                if (remSec != _lastRemainingSec)
+                if (durSec != _lastRemainingSec)
                 {
-                    _lastRemainingSec = remSec;
-                    _remainingText.Text = "-" + UiHelpers.FormatTime(rem);
+                    _lastRemainingSec = durSec;
+                    _remainingText.Text = UiHelpers.FormatTime(dur);
                 }
                 _progressControl.IsHitTestVisible = true;
             }
@@ -869,8 +1243,144 @@ namespace TaskbarMedia
             }
         }
 
+        private void LoadQueueArtAsync(string url, Image targetImg, Path fallbackIcon)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            bool shouldStart = false;
+            lock (_queueArtWaiters)
+            {
+                List<KeyValuePair<Image, Path>> list;
+                if (!_queueArtWaiters.TryGetValue(url, out list))
+                {
+                    list = new List<KeyValuePair<Image, Path>>();
+                    _queueArtWaiters[url] = list;
+                    shouldStart = true;
+                }
+                list.Add(new KeyValuePair<Image, Path>(targetImg, fallbackIcon));
+            }
+            if (!shouldStart) return;
+
+            Task.Run(delegate()
+            {
+                BitmapImage bmp = null;
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                    req.UserAgent = "Mozilla/5.0";
+                    req.Timeout = 5000;
+                    req.ReadWriteTimeout = 5000;
+                    using (WebResponse resp = req.GetResponse())
+                    using (Stream stream = resp.GetResponseStream())
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        byte[] tmp = new byte[4096];
+                        int n;
+                        while ((n = stream.Read(tmp, 0, tmp.Length)) > 0)
+                        {
+                            ms.Write(tmp, 0, n);
+                            if (ms.Length > 1024 * 1024) break;
+                        }
+                        if (ms.Length > 16)
+                        {
+                            ms.Position = 0;
+                            BitmapImage loaded = new BitmapImage();
+                            loaded.BeginInit();
+                            loaded.CacheOption = BitmapCacheOption.OnLoad;
+                            loaded.DecodePixelWidth = 64;
+                            loaded.StreamSource = ms;
+                            loaded.EndInit();
+                            loaded.Freeze();
+                            bmp = loaded;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppSettings.LogError("LoadQueueArtAsync", ex);
+                }
+
+                List<KeyValuePair<Image, Path>> waiters = null;
+                lock (_queueArtWaiters)
+                {
+                    if (_queueArtWaiters.TryGetValue(url, out waiters))
+                        _queueArtWaiters.Remove(url);
+                }
+
+                if (bmp != null && waiters != null)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate()
+                    {
+                        if (_queueArtCache.Count > 36)
+                            _queueArtCache.Clear();
+                        _queueArtCache[url] = bmp;
+                        for (int i = 0; i < waiters.Count; i++)
+                        {
+                            waiters[i].Key.Source = bmp;
+                            waiters[i].Value.Visibility = Visibility.Collapsed;
+                        }
+                    }));
+                }
+            });
+        }
+
+        // Sleek floating dark pill scrollbar matching the expanded card style
+        private static ControlTemplate CreateSleekScrollViewerTemplate()
+        {
+            string xaml =
+                "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "                 xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollViewer'>" +
+                "  <Grid>" +
+                "    <Grid.ColumnDefinitions>" +
+                "      <ColumnDefinition Width='*'/>" +
+                "      <ColumnDefinition Width='Auto'/>" +
+                "    </Grid.ColumnDefinitions>" +
+                "    <ScrollContentPresenter Grid.Column='0' CanContentScroll='{TemplateBinding CanContentScroll}'/>" +
+                "    <ScrollBar x:Name='PART_VerticalScrollBar' Grid.Column='1' Width='6' Margin='4,2,0,2' " +
+                "               Value='{TemplateBinding VerticalOffset}' Maximum='{TemplateBinding ScrollableHeight}' " +
+                "               ViewportSize='{TemplateBinding ViewportHeight}' Visibility='{TemplateBinding ComputedVerticalScrollBarVisibility}'>" +
+                "      <ScrollBar.Template>" +
+                "        <ControlTemplate TargetType='ScrollBar'>" +
+                "          <Grid Background='Transparent'>" +
+                "            <Track x:Name='PART_Track' IsDirectionReversed='True'>" +
+                "              <Track.DecreaseRepeatButton>" +
+                "                <RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/>" +
+                "              </Track.DecreaseRepeatButton>" +
+                "              <Track.Thumb>" +
+                "                <Thumb>" +
+                "                  <Thumb.Template>" +
+                "                    <ControlTemplate TargetType='Thumb'>" +
+                "                      <Border x:Name='thumbBar' CornerRadius='3' Background='#48FFFFFF' Width='5' HorizontalAlignment='Center'/>" +
+                "                      <ControlTemplate.Triggers>" +
+                "                        <Trigger Property='IsMouseOver' Value='True'>" +
+                "                          <Setter TargetName='thumbBar' Property='Background' Value='#80FFFFFF'/>" +
+                "                        </Trigger>" +
+                "                        <Trigger Property='IsDragging' Value='True'>" +
+                "                          <Setter TargetName='thumbBar' Property='Background' Value='#B8FFFFFF'/>" +
+                "                        </Trigger>" +
+                "                      </ControlTemplate.Triggers>" +
+                "                    </ControlTemplate>" +
+                "                  </Thumb.Template>" +
+                "                </Thumb>" +
+                "              </Track.Thumb>" +
+                "              <Track.IncreaseRepeatButton>" +
+                "                <RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/>" +
+                "              </Track.IncreaseRepeatButton>" +
+                "            </Track>" +
+                "          </Grid>" +
+                "        </ControlTemplate>" +
+                "      </ScrollBar.Template>" +
+                "    </ScrollBar>" +
+                "  </Grid>" +
+                "</ControlTemplate>";
+            return (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
+        }
+
         public void ShutdownClean()
         {
+            if (_spotifyBridge != null)
+            {
+                _spotifyBridge.QueueUpdated -= OnBridgeQueueUpdated;
+            }
             _animTimer.Stop();
             Close();
         }

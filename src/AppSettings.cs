@@ -16,6 +16,7 @@ namespace TaskbarMedia
         public string AccentMode = "dynamic"; // dynamic, pink, green, blue, purple
         public int WidgetWidth = 292;         // 240, 292, 348
         public string WidgetPosition = "auto"; // auto, left, center, right
+        public bool QueueOpen = false;
         public bool ManuallyHidden = false;
 
         private static string SettingsPath
@@ -81,6 +82,10 @@ namespace TaskbarMedia
                     {
                         s.WidgetPosition = val;
                     }
+                    else if (key == "QueueOpen")
+                    {
+                        s.QueueOpen = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
+                    }
                 }
             }
             catch { }
@@ -97,6 +102,7 @@ namespace TaskbarMedia
                 lines.Add("AccentMode=" + AccentMode);
                 lines.Add("WidgetWidth=" + WidgetWidth);
                 lines.Add("WidgetPosition=" + WidgetPosition);
+                lines.Add("QueueOpen=" + (QueueOpen ? "true" : "false"));
                 File.WriteAllLines(SettingsPath, lines.ToArray());
             }
             catch { }

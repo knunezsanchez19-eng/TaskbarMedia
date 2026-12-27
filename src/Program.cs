@@ -34,6 +34,14 @@ namespace TaskbarMedia
         {
             NativeMethods.EnablePerMonitorDpi();
 
+            // Enable TLS 1.2 for .NET Framework 4.x standalone executables (required for Spotify CDN album art)
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol |=
+                    (System.Net.SecurityProtocolType)3072 | (System.Net.SecurityProtocolType)768;
+            }
+            catch { }
+
             bool createdNew;
             _singleInstanceMutex = new Mutex(true, @"Local\TaskbarMediaWidget_SingleInstance_v1", out createdNew);
             if (!createdNew)
