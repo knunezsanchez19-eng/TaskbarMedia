@@ -21,6 +21,7 @@ namespace TaskbarMedia
         private static Application _app;
         private static AppSettings _settings;
         private static MediaController _controller;
+        private static SpotifyBridge _spotifyBridge;
         private static TaskbarWidgetWindow _widget;
         private static FlyoutCardWindow _flyout;
         private static Forms.NotifyIcon _trayIcon;
@@ -61,8 +62,10 @@ namespace TaskbarMedia
                 };
 
                 _controller = new MediaController();
-                _widget = new TaskbarWidgetWindow(_controller, _settings);
-                _flyout = new FlyoutCardWindow(_controller, _settings);
+                _spotifyBridge = new SpotifyBridge();
+                _spotifyBridge.Start();
+                _widget = new TaskbarWidgetWindow(_controller, _settings, _spotifyBridge);
+                _flyout = new FlyoutCardWindow(_controller, _settings, _spotifyBridge);
 
                 _widget.GetFlyoutHandle += delegate() { return _flyout != null ? _flyout.Handle : IntPtr.Zero; };
                 _widget.IsFlyoutOpen += delegate() { return _flyout != null && _flyout.IsCardOpen; };
@@ -445,6 +448,11 @@ namespace TaskbarMedia
 
         private static void Cleanup()
         {
+            if (_spotifyBridge != null)
+            {
+                try { _spotifyBridge.Dispose(); } catch { }
+                _spotifyBridge = null;
+            }
             if (_controller != null)
             {
                 try { _controller.Dispose(); } catch { }

@@ -15,6 +15,7 @@ namespace TaskbarMedia
     {
         private readonly MediaController _controller;
         private readonly AppSettings _settings;
+        private readonly SpotifyBridge _spotifyBridge;
 
         private Border _rootPill;
         private Grid _contentClipGrid;
@@ -51,10 +52,11 @@ namespace TaskbarMedia
 
         public IntPtr Handle { get { return _hwnd; } }
 
-        public TaskbarWidgetWindow(MediaController controller, AppSettings settings)
+        public TaskbarWidgetWindow(MediaController controller, AppSettings settings, SpotifyBridge spotifyBridge)
         {
             _controller = controller;
             _settings = settings;
+            _spotifyBridge = spotifyBridge;
 
             Title = "TaskbarMediaWidget";
             WindowStyle = WindowStyle.None;
@@ -290,8 +292,15 @@ namespace TaskbarMedia
         private void OnMouseWheel(object sender, MouseWheelEventArgs e)
         {
             if (!_lastSnapshot.HasMedia) return;
-            AudioVolume.VolumeInfo vol = AudioVolume.GetVolume(_lastSnapshot.ProcessNames);
             float delta = e.Delta > 0 ? 0.05f : -0.05f;
+            float spVol;
+            bool spMuted;
+            if (_lastSnapshot.SourceName == "Spotify" && _spotifyBridge != null && _spotifyBridge.TryGetVolume(out spVol, out spMuted))
+            {
+                _spotifyBridge.SetVolume(spVol + delta);
+                return;
+            }
+            AudioVolume.VolumeInfo vol = AudioVolume.GetVolume(_lastSnapshot.ProcessNames);
             AudioVolume.SetVolume(_lastSnapshot.ProcessNames, vol.Level + delta);
         }
 

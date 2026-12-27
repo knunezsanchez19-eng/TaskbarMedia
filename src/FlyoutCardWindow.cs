@@ -15,6 +15,7 @@ namespace TaskbarMedia
     {
         private readonly MediaController _controller;
         private readonly AppSettings _settings;
+        private readonly SpotifyBridge _spotifyBridge;
 
         private Border _card;
         private RadialGradientBrush _glowBrush;
@@ -42,6 +43,7 @@ namespace TaskbarMedia
         private DispatcherTimer _animTimer;
         private DateTime _lastTickUtc = DateTime.UtcNow;
         private DateTime _lastVolumePollUtc = DateTime.MinValue;
+        private DateTime _suppressVolumePollUntilUtc = DateTime.MinValue;
         private MediaSnapshot _snapshot = MediaSnapshot.Empty();
         private Color _currentAccent = ColorExtractor.DefaultPink;
         private bool _isOpen;
@@ -54,10 +56,11 @@ namespace TaskbarMedia
         public IntPtr Handle { get { return _hwnd; } }
         public bool IsCardOpen { get { return _isOpen; } }
 
-        public FlyoutCardWindow(MediaController controller, AppSettings settings)
+        public FlyoutCardWindow(MediaController controller, AppSettings settings, SpotifyBridge spotifyBridge)
         {
             _controller = controller;
             _settings = settings;
+            _spotifyBridge = spotifyBridge;
 
             Title = "TaskbarMediaFlyout";
             WindowStyle = WindowStyle.None;
@@ -329,7 +332,15 @@ namespace TaskbarMedia
             };
             _volIconBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
-                AudioVolume.ToggleMute(_snapshot.ProcessNames);
+                if (IsUsingSpotifyBridge())
+                {
+                    _spotifyBridge.ToggleMute();
+                    _suppressVolumePollUntilUtc = DateTime.UtcNow.AddMilliseconds(350);
+                }
+                else
+                {
+                    AudioVolume.ToggleMute(_snapshot.ProcessNames);
+                }
                 RefreshVolumeUi();
                 e.Handled = true;
             };
@@ -340,7 +351,17 @@ namespace TaskbarMedia
             _volSlider.VerticalAlignment = VerticalAlignment.Center;
             _volSlider.ValueChanged += delegate(double val)
             {
-                AudioVolume.SetVolume(_snapshot.ProcessNames, (float)val);
+                float fVal = (float)val;
+                if (IsUsingSpotifyBridge())
+                {
+                    _spotifyBridge.SetVolume(fVal);
+                    _suppressVolumePollUntilUtc = DateTime.UtcNow.AddMilliseconds(350);
+                }
+                else
+                {
+                    AudioVolume.SetVolume(_snapshot.ProcessNames, fVal);
+                }
+                _volIconPath.Data = (fVal <= 0.005f) ? UiHelpers.VolumeMuteGeometry : UiHelpers.VolumeGeometry;
             };
             Grid.SetColumn(_volSlider, 1);
             volRow.Children.Add(_volSlider);
@@ -601,7 +622,7 @@ namespace TaskbarMedia
             if (!_progressControl.IsDragging)
                 UpdateTimelineUi();
 
-            if ((now - _lastVolumePollUtc).TotalMilliseconds >= 450 && !_volSlider.IsDragging)
+            if ((now - _lastVolumePollUtc).TotalMilliseconds >= 250 && !_volSlider.IsDragging && now >= _suppressVolumePollUntilUtc)
             {
                 _lastVolumePollUtc = now;
                 RefreshVolumeUi();
@@ -652,8 +673,23 @@ namespace TaskbarMedia
             }
         }
 
+        private bool IsUsingSpotifyBridge()
+        {
+            return _snapshot != null && _snapshot.SourceName == "Spotify" &&
+                   _spotifyBridge != null && _spotifyBridge.IsConnected;
+        }
+
         private void RefreshVolumeUi()
         {
+            float spVol;
+            bool spMuted;
+            if (IsUsingSpotifyBridge() && _spotifyBridge.TryGetVolume(out spVol, out spMuted))
+            {
+                _volSlider.Value = spVol;
+                _volSlider.IsMuted = spMuted;
+                _volIconPath.Data = (spMuted || spVol <= 0.005f) ? UiHelpers.VolumeMuteGeometry : UiHelpers.VolumeGeometry;
+                return;
+            }
             AudioVolume.VolumeInfo vol = AudioVolume.GetVolume(_snapshot.ProcessNames);
             _volSlider.Value = vol.Level;
             _volSlider.IsMuted = vol.IsMuted;

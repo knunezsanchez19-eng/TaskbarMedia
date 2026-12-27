@@ -15,7 +15,7 @@ Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — 
   - Brillo ambiental y **color de acento dinámico** extraído de la carátula.
   - Carátula grande con **ecualizador animado** en la esquina.
   - **Barra de progreso recta** interactiva (clic/arrastre para adelantar o retroceder) con tiempos transcurrido/restante.
-  - **Control de volumen por aplicación** (CoreAudio COM interop) con botón de silenciar.
+  - **Control de volumen por aplicación** (CoreAudio COM interop) con botón de silenciar, y **sincronización bidireccional real con la barra interna de Spotify** mediante la extensión opcional de Spicetify (`spicetify-extension/taskbar-media-sync.js`).
   - Selector de fuente cuando tienes varias apps reproduciendo a la vez (`Spotify`, `Brave`, etc.).
   - Se cierra automáticamente al retirar el cursor (~0.45 s), hacer clic fuera o presionar `Esc`.
   - **Doble clic** en la carátula para traer la app al frente.
@@ -58,10 +58,25 @@ src/
 ├── FlyoutCardWindow.cs     # Panel expandido con hover de 1 s, brillo dinámico y controles
 ├── UiHelpers.cs            # Iconos vectoriales, ecualizador animado, barra de progreso y volumen
 ├── AudioVolume.cs          # Interop CoreAudio COM para volumen por aplicación
+├── SpotifyBridge.cs        # Puente local loopback (127.0.0.1:48621) para sync con Spotify
 ├── ColorExtractor.cs       # Extracción de color dominante vibrante de la carátula
 ├── NativeMethods.cs        # P/Invoke Win32 (barra de tareas, DPI, pantalla completa, z-order)
 └── AppSettings.cs          # Configuración persistente, auto-inicio e icono
+
+spicetify-extension/
+└── taskbar-media-sync.js   # Extensión opcional para vincular el volumen interno de Spotify
 ```
+
+## Sincronización bidireccional de volumen con Spotify (opcional)
+Sin Spicetify, la barra de volumen controla el **volumen por app de Windows (CoreAudio)**. Si usas **Spicetify**, puedes vincularla directamente a la barra interna de Spotify (en ambos sentidos):
+
+```powershell
+Copy-Item .\spicetify-extension\taskbar-media-sync.js "$env:APPDATA\spicetify\Extensions\" -Force
+spicetify config extensions taskbar-media-sync.js
+spicetify apply
+```
+
+Cuando Spotify no tiene la extensión (o cuando reproduces un video en el navegador), TaskbarMedia usa automáticamente CoreAudio.
 
 ## Licencia
 MIT
