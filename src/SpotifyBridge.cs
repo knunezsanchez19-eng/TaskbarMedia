@@ -171,7 +171,7 @@ namespace TaskbarMedia
                 using (client)
                 using (NetworkStream stream = client.GetStream())
                 {
-                    byte[] buf = new byte[512];
+                    byte[] buf = new byte[2048];
                     int read = stream.Read(buf, 0, buf.Length);
                     if (read <= 0) return;
 
@@ -205,7 +205,7 @@ namespace TaskbarMedia
                             m = _muted;
                             sh = _shuffle;
                             conn = _lastSeenUtc != DateTime.MinValue &&
-                                   (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < 4.5;
+                                   (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
                         }
                         string statusJson = string.Format(
                             CultureInfo.InvariantCulture,
