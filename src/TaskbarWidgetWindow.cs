@@ -80,7 +80,7 @@ namespace TaskbarMedia
             _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
 
             _anchorTimer = new DispatcherTimer();
-            _anchorTimer.Interval = TimeSpan.FromMilliseconds(250);
+            _anchorTimer.Interval = TimeSpan.FromMilliseconds(350);
             _anchorTimer.Tick += OnAnchorTick;
 
             _hoverOpenTimer = new DispatcherTimer();
@@ -360,17 +360,26 @@ namespace TaskbarMedia
                     _currentAccent = resolvedAccent;
                     Color iconFg = ColorExtractor.GetContrastTextColor(_currentAccent);
 
-                    _titleText.Text = snap.Title;
-                    _artistText.Text = snap.Artist;
-                    _artistText.Foreground = new SolidColorBrush(_currentAccent);
-
-                    _rootPill.BorderBrush = new SolidColorBrush(Color.FromArgb(
+                    SolidColorBrush accentBrush = new SolidColorBrush(_currentAccent);
+                    accentBrush.Freeze();
+                    SolidColorBrush iconFgBrush = new SolidColorBrush(iconFg);
+                    iconFgBrush.Freeze();
+                    SolidColorBrush artBgBrush = new SolidColorBrush(Color.FromArgb(0x30, _currentAccent.R, _currentAccent.G, _currentAccent.B));
+                    artBgBrush.Freeze();
+                    SolidColorBrush borderBrush = new SolidColorBrush(Color.FromArgb(
                         _rootPill.IsMouseOver ? (byte)0x80 : (byte)0x40,
                         _currentAccent.R, _currentAccent.G, _currentAccent.B));
+                    borderBrush.Freeze();
 
-                    _artHolder.Background = new SolidColorBrush(Color.FromArgb(0x30, _currentAccent.R, _currentAccent.G, _currentAccent.B));
-                    _artFallbackIcon.Stroke = new SolidColorBrush(_currentAccent);
-                    _artFallbackIcon.Fill = new SolidColorBrush(_currentAccent);
+                    _titleText.Text = snap.Title;
+                    _artistText.Text = snap.Artist;
+                    _artistText.Foreground = accentBrush;
+
+                    _rootPill.BorderBrush = borderBrush;
+
+                    _artHolder.Background = artBgBrush;
+                    _artFallbackIcon.Stroke = accentBrush;
+                    _artFallbackIcon.Fill = accentBrush;
 
                     if (snap.AlbumArt != null)
                     {
@@ -383,11 +392,11 @@ namespace TaskbarMedia
                         _artFallbackIcon.Visibility = Visibility.Visible;
                     }
 
-                    _playPauseBtn.Background = new SolidColorBrush(_currentAccent);
+                    _playPauseBtn.Background = accentBrush;
                     _playPausePath.Data = snap.IsPlaying ? UiHelpers.PauseGeometry : UiHelpers.PlayGeometry;
-                    _playPausePath.Fill = new SolidColorBrush(iconFg);
+                    _playPausePath.Fill = iconFgBrush;
 
-                    _progressBar.Fill = new SolidColorBrush(_currentAccent);
+                    _progressBar.Fill = accentBrush;
                 }
 
                 UpdateProgressBar();

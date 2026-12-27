@@ -28,6 +28,9 @@ namespace TaskbarMedia
         private TextBlock _artistText;
         private Border _sourceChip;
         private TextBlock _sourceText;
+        private Border _shuffleBtn;
+        private Path _shufflePath;
+        private Ellipse _shuffleDot;
         private Border _prevBtn;
         private Border _playPauseBtn;
         private Path _playPausePath;
@@ -44,6 +47,13 @@ namespace TaskbarMedia
         private DateTime _lastTickUtc = DateTime.UtcNow;
         private DateTime _lastVolumePollUtc = DateTime.MinValue;
         private DateTime _suppressVolumePollUntilUtc = DateTime.MinValue;
+        private DateTime _suppressShufflePollUntilUtc = DateTime.MinValue;
+        private bool _isShuffleActive;
+        private bool? _lastShuffleVisualState;
+        private Color _lastShuffleAccent = Colors.Transparent;
+        private bool? _lastVolMutedVisual;
+        private int _lastElapsedSec = -1;
+        private int _lastRemainingSec = -1;
         private MediaSnapshot _snapshot = MediaSnapshot.Empty();
         private Color _currentAccent = ColorExtractor.DefaultPink;
         private bool _isOpen;
@@ -69,7 +79,7 @@ namespace TaskbarMedia
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;
-            Width = 452; // Includes margin for smooth drop shadow
+            Width = 476; // Room for Spotify-only Shuffle button + margin for shadow
             Height = 194;
             Opacity = 0;
 
@@ -265,17 +275,98 @@ namespace TaskbarMedia
             // Right Column: Playback controls + Volume Slider
             StackPanel rightCol = new StackPanel();
             rightCol.VerticalAlignment = VerticalAlignment.Center;
-            rightCol.Width = 132;
+            rightCol.Width = 158;
 
             StackPanel btnRow = new StackPanel();
             btnRow.Orientation = Orientation.Horizontal;
             btnRow.HorizontalAlignment = HorizontalAlignment.Center;
 
+            // Shuffle button (visible ONLY when Spotify is the active source)
+            _shuffleBtn = new Border();
+            _shuffleBtn.Width = 28;
+            _shuffleBtn.Height = 28;
+            _shuffleBtn.CornerRadius = new CornerRadius(14);
+            _shuffleBtn.Background = Brushes.Transparent;
+            _shuffleBtn.Cursor = Cursors.Hand;
+            _shuffleBtn.Margin = new Thickness(0, 0, 4, 0);
+            _shuffleBtn.VerticalAlignment = VerticalAlignment.Center;
+            _shuffleBtn.Visibility = Visibility.Collapsed;
+            _shuffleBtn.RenderTransformOrigin = new Point(0.5, 0.5);
+            ScaleTransform shuffleScale = new ScaleTransform(1.0, 1.0);
+            _shuffleBtn.RenderTransform = shuffleScale;
+
+            Grid shuffleInner = new Grid();
+            _shufflePath = new Path();
+            _shufflePath.Data = UiHelpers.ShuffleGeometry;
+            _shufflePath.Stroke = new SolidColorBrush(Color.FromArgb(0xA8, 0xFF, 0xFF, 0xFF));
+            _shufflePath.StrokeThickness = 1.6;
+            _shufflePath.StrokeStartLineCap = PenLineCap.Round;
+            _shufflePath.StrokeEndLineCap = PenLineCap.Round;
+            _shufflePath.StrokeLineJoin = PenLineJoin.Round;
+            _shufflePath.Width = 14;
+            _shufflePath.Height = 14;
+            _shufflePath.Stretch = Stretch.Uniform;
+            _shufflePath.HorizontalAlignment = HorizontalAlignment.Center;
+            _shufflePath.VerticalAlignment = VerticalAlignment.Center;
+            shuffleInner.Children.Add(_shufflePath);
+
+            _shuffleDot = new Ellipse();
+            _shuffleDot.Width = 3.2;
+            _shuffleDot.Height = 3.2;
+            _shuffleDot.Fill = new SolidColorBrush(_currentAccent);
+            _shuffleDot.HorizontalAlignment = HorizontalAlignment.Center;
+            _shuffleDot.VerticalAlignment = VerticalAlignment.Bottom;
+            _shuffleDot.Margin = new Thickness(0, 0, 0, 1.5);
+            _shuffleDot.Visibility = Visibility.Collapsed;
+            shuffleInner.Children.Add(_shuffleDot);
+
+            _shuffleBtn.Child = shuffleInner;
+            _shuffleBtn.MouseEnter += delegate(object s, MouseEventArgs e)
+            {
+                _shuffleBtn.Background = new SolidColorBrush(Color.FromArgb(
+                    _isShuffleActive ? (byte)0x3E : (byte)0x28,
+                    _isShuffleActive ? _currentAccent.R : (byte)0xFF,
+                    _isShuffleActive ? _currentAccent.G : (byte)0xFF,
+                    _isShuffleActive ? _currentAccent.B : (byte)0xFF));
+                shuffleScale.ScaleX = 1.06;
+                shuffleScale.ScaleY = 1.06;
+            };
+            _shuffleBtn.MouseLeave += delegate(object s, MouseEventArgs e)
+            {
+                UpdateShuffleVisual();
+                shuffleScale.ScaleX = 1.0;
+                shuffleScale.ScaleY = 1.0;
+            };
+            _shuffleBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                shuffleScale.ScaleX = 0.92;
+                shuffleScale.ScaleY = 0.92;
+                _isShuffleActive = !_isShuffleActive;
+                _suppressShufflePollUntilUtc = DateTime.UtcNow.AddMilliseconds(450);
+                UpdateShuffleVisual();
+                if (IsUsingSpotifyBridge())
+                {
+                    _spotifyBridge.ToggleShuffle();
+                }
+                else
+                {
+                    _controller.ToggleShuffle();
+                }
+            };
+            _shuffleBtn.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                shuffleScale.ScaleX = _shuffleBtn.IsMouseOver ? 1.06 : 1.0;
+                shuffleScale.ScaleY = _shuffleBtn.IsMouseOver ? 1.06 : 1.0;
+            };
+            btnRow.Children.Add(_shuffleBtn);
+
             _prevBtn = UiHelpers.CreateIconButton(
-                34, UiHelpers.PrevGeometry, 16, Brushes.White,
+                32, UiHelpers.PrevGeometry, 15, Brushes.White,
                 false, Brushes.Transparent, "Anterior",
                 delegate() { _controller.SkipPrevious(); });
-            _prevBtn.Margin = new Thickness(0, 0, 6, 0);
+            _prevBtn.Margin = new Thickness(0, 0, 5, 0);
             btnRow.Children.Add(_prevBtn);
 
             _playPauseBtn = UiHelpers.CreateIconButton(
@@ -283,11 +374,11 @@ namespace TaskbarMedia
                 true, new SolidColorBrush(_currentAccent), "Reproducir / Pausar",
                 delegate() { _controller.TogglePlayPause(); });
             _playPausePath = (Path)_playPauseBtn.Child;
-            _playPauseBtn.Margin = new Thickness(0, 0, 6, 0);
+            _playPauseBtn.Margin = new Thickness(0, 0, 5, 0);
             btnRow.Children.Add(_playPauseBtn);
 
             _nextBtn = UiHelpers.CreateIconButton(
-                34, UiHelpers.NextGeometry, 16, Brushes.White,
+                32, UiHelpers.NextGeometry, 15, Brushes.White,
                 false, Brushes.Transparent, "Siguiente",
                 delegate() { _controller.SkipNext(); });
             btnRow.Children.Add(_nextBtn);
@@ -501,6 +592,7 @@ namespace TaskbarMedia
             Top = targetTop + 10;
 
             RefreshVolumeUi();
+            RefreshShuffleUi();
             UpdateTimelineUi();
 
             _openedByHover = openedByHover;
@@ -605,6 +697,7 @@ namespace TaskbarMedia
             _progressControl.AccentColor = _currentAccent;
             _progressControl.IsPlaying = _snapshot.IsPlaying;
 
+            RefreshShuffleUi();
             UpdateTimelineUi();
         }
 
@@ -626,6 +719,8 @@ namespace TaskbarMedia
             {
                 _lastVolumePollUtc = now;
                 RefreshVolumeUi();
+                if (now >= _suppressShufflePollUntilUtc)
+                    RefreshShuffleUi();
             }
 
             // Auto-close smoothly when opened by hover and pointer leaves both widget and card
@@ -660,8 +755,18 @@ namespace TaskbarMedia
                 TimeSpan rem = dur - pos;
                 if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
                 _progressControl.Progress = pos.TotalSeconds / dur.TotalSeconds;
-                _elapsedText.Text = UiHelpers.FormatTime(pos);
-                _remainingText.Text = "-" + UiHelpers.FormatTime(rem);
+                int elSec = (int)pos.TotalSeconds;
+                int remSec = (int)rem.TotalSeconds;
+                if (elSec != _lastElapsedSec)
+                {
+                    _lastElapsedSec = elSec;
+                    _elapsedText.Text = UiHelpers.FormatTime(pos);
+                }
+                if (remSec != _lastRemainingSec)
+                {
+                    _lastRemainingSec = remSec;
+                    _remainingText.Text = "-" + UiHelpers.FormatTime(rem);
+                }
                 _progressControl.IsHitTestVisible = true;
             }
             else
@@ -679,6 +784,64 @@ namespace TaskbarMedia
                    _spotifyBridge != null && _spotifyBridge.IsConnected;
         }
 
+        private bool IsSpotifySource()
+        {
+            return _snapshot != null && _snapshot.HasMedia && _snapshot.SourceName == "Spotify";
+        }
+
+        private void RefreshShuffleUi()
+        {
+            if (!IsSpotifySource())
+            {
+                if (_shuffleBtn.Visibility != Visibility.Collapsed)
+                    _shuffleBtn.Visibility = Visibility.Collapsed;
+                return;
+            }
+            if (_shuffleBtn.Visibility != Visibility.Visible)
+                _shuffleBtn.Visibility = Visibility.Visible;
+
+            bool sh;
+            if (IsUsingSpotifyBridge() && _spotifyBridge.TryGetShuffle(out sh))
+            {
+                _isShuffleActive = sh;
+            }
+            else if (_snapshot != null)
+            {
+                _isShuffleActive = _snapshot.IsShuffleActive;
+            }
+            if (_lastShuffleVisualState != _isShuffleActive || _lastShuffleAccent != _currentAccent)
+            {
+                UpdateShuffleVisual();
+            }
+        }
+
+        private void UpdateShuffleVisual()
+        {
+            _lastShuffleVisualState = _isShuffleActive;
+            _lastShuffleAccent = _currentAccent;
+            if (_isShuffleActive)
+            {
+                SolidColorBrush acc = new SolidColorBrush(_currentAccent);
+                acc.Freeze();
+                SolidColorBrush bg = new SolidColorBrush(Color.FromArgb(0x28, _currentAccent.R, _currentAccent.G, _currentAccent.B));
+                bg.Freeze();
+                _shufflePath.Stroke = acc;
+                _shuffleDot.Fill = acc;
+                _shuffleDot.Visibility = Visibility.Visible;
+                _shuffleBtn.Background = bg;
+            }
+            else
+            {
+                SolidColorBrush muted = new SolidColorBrush(Color.FromArgb(0xA8, 0xFF, 0xFF, 0xFF));
+                muted.Freeze();
+                _shufflePath.Stroke = muted;
+                _shuffleDot.Visibility = Visibility.Collapsed;
+                _shuffleBtn.Background = _shuffleBtn.IsMouseOver
+                    ? new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF))
+                    : Brushes.Transparent;
+            }
+        }
+
         private void RefreshVolumeUi()
         {
             float spVol;
@@ -687,13 +850,23 @@ namespace TaskbarMedia
             {
                 _volSlider.Value = spVol;
                 _volSlider.IsMuted = spMuted;
-                _volIconPath.Data = (spMuted || spVol <= 0.005f) ? UiHelpers.VolumeMuteGeometry : UiHelpers.VolumeGeometry;
+                bool iconMuted = spMuted || spVol <= 0.005f;
+                if (_lastVolMutedVisual != iconMuted)
+                {
+                    _lastVolMutedVisual = iconMuted;
+                    _volIconPath.Data = iconMuted ? UiHelpers.VolumeMuteGeometry : UiHelpers.VolumeGeometry;
+                }
                 return;
             }
             AudioVolume.VolumeInfo vol = AudioVolume.GetVolume(_snapshot.ProcessNames);
             _volSlider.Value = vol.Level;
             _volSlider.IsMuted = vol.IsMuted;
-            _volIconPath.Data = (vol.IsMuted || vol.Level <= 0.005f) ? UiHelpers.VolumeMuteGeometry : UiHelpers.VolumeGeometry;
+            bool m = vol.IsMuted || vol.Level <= 0.005f;
+            if (_lastVolMutedVisual != m)
+            {
+                _lastVolMutedVisual = m;
+                _volIconPath.Data = m ? UiHelpers.VolumeMuteGeometry : UiHelpers.VolumeGeometry;
+            }
         }
 
         public void ShutdownClean()

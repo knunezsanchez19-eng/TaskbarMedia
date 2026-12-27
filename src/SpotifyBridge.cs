@@ -24,6 +24,7 @@ namespace TaskbarMedia
 
         private float _volume = 1f;
         private bool _muted;
+        private bool _shuffle;
         private DateTime _lastSeenUtc = DateTime.MinValue;
 
         private bool _hasPendingVolume;
@@ -32,6 +33,9 @@ namespace TaskbarMedia
         private bool _pendingToggleMute;
         private bool _pendingMuteValue;
         private bool _useExplicitMuteValue;
+        private bool _hasPendingShuffle;
+
+        private const double ConnectedTimeoutSec = 8.0;
 
         public bool IsConnected
         {
@@ -40,7 +44,7 @@ namespace TaskbarMedia
                 lock (_lock)
                 {
                     return _lastSeenUtc != DateTime.MinValue &&
-                           (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < 4.5;
+                           (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
                 }
             }
         }
@@ -70,7 +74,7 @@ namespace TaskbarMedia
             lock (_lock)
             {
                 if (_lastSeenUtc != DateTime.MinValue &&
-                    (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < 4.5)
+                    (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec)
                 {
                     level = _volume;
                     muted = _muted;
@@ -114,6 +118,31 @@ namespace TaskbarMedia
             }
         }
 
+        public bool TryGetShuffle(out bool isShuffle)
+        {
+            lock (_lock)
+            {
+                if (_lastSeenUtc != DateTime.MinValue &&
+                    (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec)
+                {
+                    isShuffle = _shuffle;
+                    return true;
+                }
+            }
+            isShuffle = false;
+            return false;
+        }
+
+        public void ToggleShuffle()
+        {
+            lock (_lock)
+            {
+                _shuffle = !_shuffle;
+                _hasPendingShuffle = true;
+                _cmdSignal.Set();
+            }
+        }
+
         private void AcceptLoop()
         {
             while (_running)
@@ -136,13 +165,13 @@ namespace TaskbarMedia
             TcpClient client = (TcpClient)state;
             try
             {
-                client.ReceiveTimeout = 2000;
+                client.ReceiveTimeout = 5000;
                 client.SendTimeout = 2000;
 
                 using (client)
                 using (NetworkStream stream = client.GetStream())
                 {
-                    byte[] buf = new byte[2048];
+                    byte[] buf = new byte[512];
                     int read = stream.Read(buf, 0, buf.Length);
                     if (read <= 0) return;
 
@@ -168,18 +197,20 @@ namespace TaskbarMedia
                     {
                         float v;
                         bool m;
+                        bool sh;
                         bool conn;
                         lock (_lock)
                         {
                             v = _volume;
                             m = _muted;
+                            sh = _shuffle;
                             conn = _lastSeenUtc != DateTime.MinValue &&
                                    (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < 4.5;
                         }
                         string statusJson = string.Format(
                             CultureInfo.InvariantCulture,
-                            "{{\"connected\":{0},\"volume\":{1:0.###},\"muted\":{2}}}",
-                            conn ? "true" : "false", v, m ? "true" : "false");
+                            "{{\"connected\":{0},\"volume\":{1:0.###},\"muted\":{2},\"shuffle\":{3}}}",
+                            conn ? "true" : "false", v, m ? "true" : "false", sh ? "true" : "false");
                         WriteResponse(stream, "200 OK", "application/json", statusJson);
                         return;
                     }
@@ -193,10 +224,10 @@ namespace TaskbarMedia
                         string cmdJson = "{}";
                         bool hasCmd = TryDequeueCommand(out cmdJson);
 
-                        // Long-poll gently so slider drags arrive in < 2 ms without polling spam
+                        // Long-poll gently (up to 3 s) so idle traffic drops ~60% while drags arrive in < 2 ms
                         if (!hasCmd && !immediate && pathAndQuery.StartsWith("/wait", StringComparison.OrdinalIgnoreCase))
                         {
-                            _cmdSignal.WaitOne(1200);
+                            _cmdSignal.WaitOne(3000);
                             if (!_running) return;
                             hasCmd = TryDequeueCommand(out cmdJson);
                         }
@@ -228,6 +259,7 @@ namespace TaskbarMedia
             string[] pairs = query.Split('&');
             float? parsedVol = null;
             bool? parsedMute = null;
+            bool? parsedShuffle = null;
 
             for (int i = 0; i < pairs.Length; i++)
             {
@@ -247,6 +279,10 @@ namespace TaskbarMedia
                 {
                     parsedMute = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
                 }
+                else if (k == "sh")
+                {
+                    parsedShuffle = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
+                }
                 else if (k == "now" && val == "1")
                 {
                     immediate = true;
@@ -261,6 +297,8 @@ namespace TaskbarMedia
                     _volume = parsedVol.Value;
                 if (!_hasPendingMute && parsedMute.HasValue)
                     _muted = parsedMute.Value;
+                if (!_hasPendingShuffle && parsedShuffle.HasValue)
+                    _shuffle = parsedShuffle.Value;
             }
         }
 
@@ -270,7 +308,8 @@ namespace TaskbarMedia
             {
                 bool hasV = _hasPendingVolume;
                 bool hasM = _hasPendingMute;
-                if (!hasV && !hasM)
+                bool hasS = _hasPendingShuffle;
+                if (!hasV && !hasM && !hasS)
                 {
                     _cmdSignal.Reset();
                     json = "{}";
@@ -300,6 +339,13 @@ namespace TaskbarMedia
                         sb.Append("\"toggleMute\":true");
                     }
                     _hasPendingMute = false;
+                    first = false;
+                }
+                if (hasS)
+                {
+                    if (!first) sb.Append(",");
+                    sb.Append("\"toggleShuffle\":true");
+                    _hasPendingShuffle = false;
                 }
                 sb.Append("}");
                 _cmdSignal.Reset();

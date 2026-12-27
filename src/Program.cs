@@ -89,6 +89,18 @@ namespace TaskbarMedia
                 _widget.Hide();
                 _controller.Start();
 
+                // Reclaim one-time JIT/startup allocations cleanly
+                System.Threading.Tasks.Task.Run(delegate()
+                {
+                    Thread.Sleep(2500);
+                    try
+                    {
+                        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true);
+                        GC.WaitForPendingFinalizers();
+                    }
+                    catch { }
+                });
+
                 _app.Run();
             }
             catch (Exception ex)

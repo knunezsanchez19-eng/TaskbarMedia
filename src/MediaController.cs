@@ -37,6 +37,7 @@ namespace TaskbarMedia
         public bool CanPrevious;
         public bool CanNext;
         public bool CanSeek;
+        public bool IsShuffleActive;
         public TimeSpan StartTime;
         public TimeSpan EndTime;
         public TimeSpan Position;
@@ -175,7 +176,7 @@ namespace TaskbarMedia
         public void Start()
         {
             Task.Run(new Action(InitializeAsync));
-            _pollTimer = new Timer(OnPollTick, null, 4000, 4000);
+            _pollTimer = new Timer(OnPollTick, null, 5000, 5000);
         }
 
         private void InitializeAsync()
@@ -381,6 +382,37 @@ namespace TaskbarMedia
 
             _forceMediaPropsRefresh = false;
 
+            // Prune cached WinRT properties for apps that are no longer open
+            if (_cachedPropsByApp.Count > 0)
+            {
+                List<string> staleKeys = null;
+                foreach (string key in _cachedPropsByApp.Keys)
+                {
+                    bool alive = false;
+                    for (int i = 0; i < valid.Count; i++)
+                    {
+                        if (string.Equals(valid[i].AppId, key, StringComparison.OrdinalIgnoreCase))
+                        {
+                            alive = true;
+                            break;
+                        }
+                    }
+                    if (!alive)
+                    {
+                        if (staleKeys == null) staleKeys = new List<string>();
+                        staleKeys.Add(key);
+                    }
+                }
+                if (staleKeys != null)
+                {
+                    for (int i = 0; i < staleKeys.Count; i++)
+                    {
+                        _cachedPropsByApp.Remove(staleKeys[i]);
+                        _lastPlaySeenUtc.Remove(staleKeys[i]);
+                    }
+                }
+            }
+
             if (valid.Count == 0)
             {
                 HookSession(null);
@@ -449,6 +481,9 @@ namespace TaskbarMedia
             }
 
             if (chosen == null) chosen = valid[0];
+            // Stay locked on the chosen app (even when paused while a browser reel plays)
+            // until the user switches manually or closes the app.
+            _preferredAppId = chosen.AppId;
             if (chosen.IsPlaying) _lastPlayingAppId = chosen.AppId;
 
             HookSession(chosen.Session);
@@ -495,6 +530,7 @@ namespace TaskbarMedia
             snap.Artist = cArtist;
             snap.Album = cAlbum;
             snap.IsPlaying = chosen.IsPlaying;
+            snap.IsShuffleActive = chosen.PlaybackInfo.IsShuffleActive.HasValue && chosen.PlaybackInfo.IsShuffleActive.Value;
             snap.AlbumArt = art;
             snap.ExtractedAccent = accent;
             snap.SessionCount = valid.Count;
@@ -548,8 +584,9 @@ namespace TaskbarMedia
             snap.Sessions = items;
 
             // Avoid pushing duplicate snapshots when nothing changed
-            string publishKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}",
+            string publishKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}",
                 chosen.AppId, cTitle, cArtist, cAlbum, snap.IsPlaying ? 1 : 0,
+                snap.IsShuffleActive ? 1 : 0,
                 snap.SessionCount, snap.ActiveSessionIndex,
                 (int)snap.GetDuration().TotalSeconds,
                 (int)snap.Position.TotalSeconds,
@@ -625,7 +662,7 @@ namespace TaskbarMedia
                     BitmapImage bmp = new BitmapImage();
                     bmp.BeginInit();
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.DecodePixelWidth = 128;
+                    bmp.DecodePixelWidth = 96;
                     bmp.StreamSource = ms;
                     bmp.EndInit();
                     bmp.Freeze();
@@ -819,6 +856,23 @@ namespace TaskbarMedia
                     ScheduleRefresh();
                 }
                 catch (Exception ex) { AppSettings.LogError("SeekTo", ex); }
+            });
+        }
+
+        public void ToggleShuffle()
+        {
+            GlobalSystemMediaTransportControlsSession session = _hookedSession;
+            if (session == null) return;
+            bool target = !CurrentSnapshot.IsShuffleActive;
+            Task.Run(delegate()
+            {
+                try
+                {
+                    WinRtAsync.Await<bool>(session.TryChangeShuffleActiveAsync(target)).GetAwaiter().GetResult();
+                    Thread.Sleep(150);
+                    ScheduleRefresh();
+                }
+                catch (Exception ex) { AppSettings.LogError("ToggleShuffle", ex); }
             });
         }
 

@@ -15,7 +15,9 @@ Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — 
   - Brillo ambiental y **color de acento dinámico** extraído de la carátula.
   - Carátula grande con **ecualizador animado** en la esquina.
   - **Barra de progreso recta** interactiva (clic/arrastre para adelantar o retroceder) con tiempos transcurrido/restante.
-  - **Control de volumen por aplicación** (CoreAudio COM interop) con botón de silenciar, y **sincronización bidireccional real con la barra interna de Spotify** mediante la extensión opcional de Spicetify (`spicetify-extension/taskbar-media-sync.js`).
+  - **Control de volumen por aplicación** (CoreAudio COM interop) con botón de silenciar, y **sincronización bidireccional real con la barra interna y el modo aleatorio de Spotify** mediante la extensión opcional de Spicetify (`spicetify-extension/taskbar-media-sync.js`).
+  - **Botón de aleatorio exclusivo de Spotify** (oculto automáticamente cuando el reproductor activo es un navegador).
+  - **Fijado inteligente en la última app activa:** si pausas Spotify mientras hay un video/reel en el navegador, el widget permanece en Spotify hasta que cambies manualmente o cierres la app.
   - Selector de fuente cuando tienes varias apps reproduciendo a la vez (`Spotify`, `Brave`, etc.).
   - Se cierra automáticamente al retirar el cursor (~0.45 s), hacer clic fuera o presionar `Esc`.
   - **Doble clic** en la carátula para traer la app al frente.
@@ -29,10 +31,10 @@ Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — 
 
 ## Rendimiento
 Optimizado con renderizado ligero de WPF (`RenderMode.SoftwareOnly`), sombra multicapa sin `DropShadowEffect`, caché de metadatos WinRT y limpieza estricta de handles:
-- **CPU:** `~0%` en reposo
-- **RAM:** `~65–76 MB` Working Set (`~47 MB` privada)
-- **Handles:** `~450–500`
-- **Binario:** `~86 KB` portátil
+- **CPU:** `~0.09%` en reposo
+- **RAM:** `~74 MB` Working Set (`~45 MB` privada)
+- **Handles:** `~500`
+- **Binario:** `~98 KB` portátil
 
 ## Compilación
 Requiere únicamente Windows 10/11 (usa `csc.exe` de .NET Framework 4.x incluido en el sistema):
