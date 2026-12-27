@@ -37,6 +37,7 @@ namespace TaskbarMedia
         public bool CanPrevious;
         public bool CanNext;
         public bool CanSeek;
+        public bool CanShuffle;
         public bool IsShuffleActive;
         public TimeSpan StartTime;
         public TimeSpan EndTime;
@@ -543,6 +544,7 @@ namespace TaskbarMedia
                 snap.CanPrevious = controls.IsPreviousEnabled;
                 snap.CanNext = controls.IsNextEnabled;
                 snap.CanSeek = controls.IsPlaybackPositionEnabled;
+                snap.CanShuffle = controls.IsShuffleEnabled;
             }
             else
             {
@@ -550,6 +552,7 @@ namespace TaskbarMedia
                 snap.CanPrevious = true;
                 snap.CanNext = true;
                 snap.CanSeek = false;
+                snap.CanShuffle = false;
             }
 
             if (chosen.Timeline != null)
@@ -584,9 +587,10 @@ namespace TaskbarMedia
             snap.Sessions = items;
 
             // Avoid pushing duplicate snapshots when nothing changed
-            string publishKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}",
+            string publishKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}",
                 chosen.AppId, cTitle, cArtist, cAlbum, snap.IsPlaying ? 1 : 0,
                 snap.IsShuffleActive ? 1 : 0,
+                snap.CanShuffle ? 1 : 0,
                 snap.SessionCount, snap.ActiveSessionIndex,
                 (int)snap.GetDuration().TotalSeconds,
                 (int)snap.Position.TotalSeconds,
@@ -662,7 +666,7 @@ namespace TaskbarMedia
                     BitmapImage bmp = new BitmapImage();
                     bmp.BeginInit();
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.DecodePixelWidth = 96;
+                    bmp.DecodePixelWidth = 300;
                     bmp.StreamSource = ms;
                     bmp.EndInit();
                     bmp.Freeze();
@@ -675,75 +679,84 @@ namespace TaskbarMedia
             }
         }
 
+        private sealed class AppMatchRule
+        {
+            public readonly string[] Tokens;
+            public readonly string DisplayName;
+            public readonly string[] ProcessNames;
+            public readonly bool CheckAlive;
+
+            public AppMatchRule(string[] tokens, string displayName, string[] processNames, bool checkAlive)
+            {
+                Tokens = tokens;
+                DisplayName = displayName;
+                ProcessNames = processNames;
+                CheckAlive = checkAlive;
+            }
+        }
+
+        private static readonly AppMatchRule[] AppRules = new AppMatchRule[]
+        {
+            // Music & streaming desktop apps (checked before browsers so PWAs match by service name)
+            new AppMatchRule(new[] { "spotify" }, "Spotify", new[] { "Spotify" }, true),
+            new AppMatchRule(new[] { "applemusic", "appleinc.applemusic" }, "Apple Music", new[] { "AppleMusic" }, false),
+            new AppMatchRule(new[] { "itunes" }, "iTunes", new[] { "iTunes" }, true),
+            new AppMatchRule(new[] { "cider" }, "Cider", new[] { "Cider" }, true),
+            new AppMatchRule(new[] { "youtubemusic", "youtube music", "music.youtube" }, "YouTube Music", new[] { "YouTube Music", "chrome", "msedge", "brave" }, false),
+            new AppMatchRule(new[] { "tidal" }, "TIDAL", new[] { "TIDAL" }, false),
+            new AppMatchRule(new[] { "deezer" }, "Deezer", new[] { "Deezer" }, false),
+            new AppMatchRule(new[] { "amazonmusic", "amazon.music" }, "Amazon Music", new[] { "Amazon Music" }, false),
+            new AppMatchRule(new[] { "soundcloud" }, "SoundCloud", new[] { "SoundCloud" }, false),
+            new AppMatchRule(new[] { "qobuz" }, "Qobuz", new[] { "Qobuz" }, false),
+            new AppMatchRule(new[] { "microsoft.zunemusic", "microsoft.media.player" }, "Media Player", new[] { "Microsoft.Media.Player", "Music.UI" }, false),
+            new AppMatchRule(new[] { "vlc" }, "VLC", new[] { "vlc" }, true),
+            new AppMatchRule(new[] { "foobar2000", "foobar" }, "foobar2000", new[] { "foobar2000" }, true),
+            new AppMatchRule(new[] { "musicbee" }, "MusicBee", new[] { "MusicBee" }, true),
+            new AppMatchRule(new[] { "aimp" }, "AIMP", new[] { "AIMP" }, true),
+            new AppMatchRule(new[] { "winamp" }, "Winamp", new[] { "winamp" }, true),
+
+            // Web browsers (Chromium, Gecko, and derivatives)
+            new AppMatchRule(new[] { "brave" }, "Brave", new[] { "brave" }, true),
+            new AppMatchRule(new[] { "opera_gx", "operagx" }, "Opera GX", new[] { "opera", "opera_gx" }, true),
+            new AppMatchRule(new[] { "opera" }, "Opera", new[] { "opera", "opera_gx" }, true),
+            new AppMatchRule(new[] { "vivaldi" }, "Vivaldi", new[] { "vivaldi" }, true),
+            new AppMatchRule(new[] { "msedge", "microsoft.microsoftedge", "edge.exe" }, "Edge", new[] { "msedge" }, true),
+            new AppMatchRule(new[] { "chrome" }, "Chrome", new[] { "chrome" }, true),
+            new AppMatchRule(new[] { "chromium" }, "Chromium", new[] { "chrome", "chromium" }, true),
+            new AppMatchRule(new[] { "thorium" }, "Thorium", new[] { "thorium" }, true),
+            new AppMatchRule(new[] { "thebrowser.arc", "arc.exe", "\\arc" }, "Arc", new[] { "Arc" }, true),
+            new AppMatchRule(new[] { "librewolf" }, "LibreWolf", new[] { "librewolf" }, true),
+            new AppMatchRule(new[] { "waterfox" }, "Waterfox", new[] { "waterfox" }, true),
+            new AppMatchRule(new[] { "floorp" }, "Floorp", new[] { "floorp" }, true),
+            new AppMatchRule(new[] { "zen.exe", "zenbrowser", "zen-browser" }, "Zen", new[] { "zen" }, true),
+            new AppMatchRule(new[] { "firefox" }, "Firefox", new[] { "firefox" }, true),
+            new AppMatchRule(new[] { "yandex" }, "Yandex", new[] { "browser" }, true),
+            new AppMatchRule(new[] { "duckduckgo" }, "DuckDuckGo", new[] { "DuckDuckGo" }, false),
+            new AppMatchRule(new[] { "helium" }, "Helium", new[] { "helium" }, false),
+            new AppMatchRule(new[] { "comet" }, "Comet", new[] { "comet" }, false)
+        };
+
         private static void ResolveAppInfo(string appId, out string displayName, out string[] processNames, out bool checkProcessAlive)
         {
             string lower = (appId ?? "").ToLowerInvariant();
-            checkProcessAlive = true;
-
-            if (lower.Contains("spotify"))
+            for (int i = 0; i < AppRules.Length; i++)
             {
-                displayName = "Spotify";
-                processNames = new string[] { "Spotify" };
-                return;
-            }
-            if (lower.Contains("brave"))
-            {
-                displayName = "Brave";
-                processNames = new string[] { "brave" };
-                return;
-            }
-            if (lower.Contains("chrome"))
-            {
-                displayName = "Chrome";
-                processNames = new string[] { "chrome" };
-                return;
-            }
-            if (lower.Contains("msedge") || lower.Contains("edge"))
-            {
-                displayName = "Edge";
-                processNames = new string[] { "msedge" };
-                return;
-            }
-            if (lower.Contains("firefox"))
-            {
-                displayName = "Firefox";
-                processNames = new string[] { "firefox" };
-                return;
-            }
-            if (lower.Contains("opera"))
-            {
-                displayName = "Opera";
-                processNames = new string[] { "opera", "opera_gx" };
-                return;
-            }
-            if (lower.Contains("vivaldi"))
-            {
-                displayName = "Vivaldi";
-                processNames = new string[] { "vivaldi" };
-                return;
-            }
-            if (lower.Contains("arc"))
-            {
-                displayName = "Arc";
-                processNames = new string[] { "Arc" };
-                return;
-            }
-            if (lower.Contains("zen"))
-            {
-                displayName = "Zen";
-                processNames = new string[] { "zen" };
-                return;
-            }
-            if (lower.Contains("vlc"))
-            {
-                displayName = "VLC";
-                processNames = new string[] { "vlc" };
-                return;
+                AppMatchRule rule = AppRules[i];
+                for (int j = 0; j < rule.Tokens.Length; j++)
+                {
+                    if (lower.Contains(rule.Tokens[j]))
+                    {
+                        displayName = rule.DisplayName;
+                        processNames = rule.ProcessNames;
+                        checkProcessAlive = rule.CheckAlive;
+                        return;
+                    }
+                }
             }
 
-            // Clean fallback for other GSMTC media apps (e.g., Windows Media Player)
+            // Clean fallback for any other GSMTC media app
             checkProcessAlive = false;
-            string clean = appId;
+            string clean = appId ?? "";
             int exIdx = clean.IndexOf('!');
             if (exIdx > 0) clean = clean.Substring(0, exIdx);
             int dotIdx = clean.LastIndexOf('.');

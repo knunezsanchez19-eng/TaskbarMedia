@@ -11,7 +11,21 @@
     let lastReportedVol = -1;
     let lastReportedMute = null;
     let lastReportedShuffle = null;
+    let lastReportedArt = "";
     let suppressEchoUntil = 0;
+
+    function getCurrentArtUrl() {
+        try {
+            const item = Spicetify.Player.data && Spicetify.Player.data.item;
+            const md = (item && item.metadata) || {};
+            let img = md.image_xlarge_url || md.image_large_url || md.image_url || md.image_small_url || "";
+            if (img && img.indexOf("spotify:image:") === 0) {
+                img = "https://i.scdn.co/image/" + img.slice("spotify:image:".length);
+            }
+            if (img && img.indexOf("http") === 0) return img;
+        } catch (_) {}
+        return "";
+    }
 
     function getState() {
         let v = 1;
@@ -29,7 +43,7 @@
         try {
             sh = !!Spicetify.Player.getShuffle();
         } catch (_) {}
-        return { v, m, sh };
+        return { v, m, sh, art: getCurrentArtUrl() };
     }
 
     function extractTrackInfo(raw) {
@@ -177,12 +191,15 @@
         const st = getState();
         if (Math.abs(st.v - lastReportedVol) < 0.004 &&
             st.m === lastReportedMute &&
-            st.sh === lastReportedShuffle) return;
+            st.sh === lastReportedShuffle &&
+            st.art === lastReportedArt) return;
         lastReportedVol = st.v;
         lastReportedMute = st.m;
         lastReportedShuffle = st.sh;
+        lastReportedArt = st.art;
         try {
-            const url = `${BASE_URL}/sync?v=${st.v.toFixed(3)}&m=${st.m ? 1 : 0}&sh=${st.sh ? 1 : 0}&now=1`;
+            const artParam = st.art ? `&art=${encodeURIComponent(st.art)}` : "";
+            const url = `${BASE_URL}/sync?v=${st.v.toFixed(3)}&m=${st.m ? 1 : 0}&sh=${st.sh ? 1 : 0}${artParam}&now=1`;
             const res = await fetch(url, { cache: "no-store" });
             if (res.ok) {
                 const cmd = await res.json();
@@ -197,8 +214,10 @@
             lastReportedVol = st.v;
             lastReportedMute = st.m;
             lastReportedShuffle = st.sh;
+            lastReportedArt = st.art;
             try {
-                const url = `${BASE_URL}/wait?v=${st.v.toFixed(3)}&m=${st.m ? 1 : 0}&sh=${st.sh ? 1 : 0}`;
+                const artParam = st.art ? `&art=${encodeURIComponent(st.art)}` : "";
+                const url = `${BASE_URL}/wait?v=${st.v.toFixed(3)}&m=${st.m ? 1 : 0}&sh=${st.sh ? 1 : 0}${artParam}`;
                 const res = await fetch(url, { cache: "no-store" });
                 if (res.ok) {
                     const cmd = await res.json();

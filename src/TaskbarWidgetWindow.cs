@@ -219,22 +219,22 @@ namespace TaskbarMedia
             controls.VerticalAlignment = VerticalAlignment.Center;
 
             _prevBtn = UiHelpers.CreateIconButton(
-                24, UiHelpers.PrevGeometry, 11, Brushes.White,
+                24, UiHelpers.PrevBarGeometry, 11, new SolidColorBrush(_currentAccent),
                 false, Brushes.Transparent, "Anterior",
                 delegate() { _controller.SkipPrevious(); });
             _prevBtn.Margin = new Thickness(0, 0, 2, 0);
             controls.Children.Add(_prevBtn);
 
             _playPauseBtn = UiHelpers.CreateIconButton(
-                26, UiHelpers.PauseGeometry, 11, new SolidColorBrush(Color.FromRgb(0x14, 0x12, 0x16)),
-                true, new SolidColorBrush(_currentAccent), "Reproducir / Pausar",
+                26, UiHelpers.PauseGeometry, 13, new SolidColorBrush(_currentAccent),
+                false, Brushes.Transparent, "Reproducir / Pausar",
                 delegate() { _controller.TogglePlayPause(); });
             _playPausePath = (Path)_playPauseBtn.Child;
             _playPauseBtn.Margin = new Thickness(0, 0, 2, 0);
             controls.Children.Add(_playPauseBtn);
 
             _nextBtn = UiHelpers.CreateIconButton(
-                24, UiHelpers.NextGeometry, 11, Brushes.White,
+                24, UiHelpers.NextBarGeometry, 11, new SolidColorBrush(_currentAccent),
                 false, Brushes.Transparent, "Siguiente",
                 delegate() { _controller.SkipNext(); });
             controls.Children.Add(_nextBtn);
@@ -293,15 +293,33 @@ namespace TaskbarMedia
         {
             if (!_lastSnapshot.HasMedia) return;
             float delta = e.Delta > 0 ? 0.05f : -0.05f;
-            float spVol;
-            bool spMuted;
-            if (_lastSnapshot.SourceName == "Spotify" && _spotifyBridge != null && _spotifyBridge.TryGetVolume(out spVol, out spMuted))
+            if (_spotifyBridge != null)
             {
-                _spotifyBridge.SetVolume(spVol + delta);
-                return;
+                string src = ResolveWheelBridgeSource(_lastSnapshot.SourceName);
+                float bVol;
+                bool bMuted;
+                if (src != null && _spotifyBridge.TryGetVolume(src, out bVol, out bMuted))
+                {
+                    _spotifyBridge.SetVolume(src, bVol + delta);
+                    return;
+                }
             }
             AudioVolume.VolumeInfo vol = AudioVolume.GetVolume(_lastSnapshot.ProcessNames);
             AudioVolume.SetVolume(_lastSnapshot.ProcessNames, vol.Level + delta);
+        }
+
+        private string ResolveWheelBridgeSource(string sourceName)
+        {
+            if (string.IsNullOrEmpty(sourceName) || _spotifyBridge == null) return null;
+            if (sourceName == "Spotify")
+            {
+                if (_spotifyBridge.IsSourceConnected(SpotifyBridge.SourceSpotify)) return SpotifyBridge.SourceSpotify;
+                if (_spotifyBridge.IsSourceConnected(SpotifyBridge.SourceBrowser)) return SpotifyBridge.SourceBrowser;
+                return null;
+            }
+            if (_spotifyBridge.IsSourceConnected(SpotifyBridge.SourceBrowser))
+                return SpotifyBridge.SourceBrowser;
+            return null;
         }
 
         private void OnRightClick(object sender, MouseButtonEventArgs e)
@@ -392,9 +410,12 @@ namespace TaskbarMedia
                         _artFallbackIcon.Visibility = Visibility.Visible;
                     }
 
-                    _playPauseBtn.Background = accentBrush;
+                    _playPauseBtn.Background = Brushes.Transparent;
                     _playPausePath.Data = snap.IsPlaying ? UiHelpers.PauseGeometry : UiHelpers.PlayGeometry;
-                    _playPausePath.Fill = iconFgBrush;
+                    _playPausePath.Fill = accentBrush;
+
+                    ((Path)_prevBtn.Child).Fill = accentBrush;
+                    ((Path)_nextBtn.Child).Fill = accentBrush;
 
                     _progressBar.Fill = accentBrush;
                 }

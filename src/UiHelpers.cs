@@ -9,14 +9,18 @@ namespace TaskbarMedia
 {
     internal static class UiHelpers
     {
-        // Double rewind triangle matching reference card
+        // Double rewind triangle
         public static readonly Geometry PrevGeometry = Geometry.Parse("M 11,4 L 3,10 L 11,16 Z M 19,4 L 11,10 L 19,16 Z");
-        // Double fast-forward triangle matching reference card
+        // Double fast-forward triangle
         public static readonly Geometry NextGeometry = Geometry.Parse("M 3,4 L 11,10 L 3,16 Z M 11,4 L 19,10 L 11,16 Z");
+        // Clean skip previous (bar + triangle) matching portrait card reference
+        public static readonly Geometry PrevBarGeometry = Geometry.Parse("M 4,4 L 6.3,4 L 6.3,16 L 4,16 Z M 16.5,4 L 7.5,10 L 16.5,16 Z");
+        // Clean skip next (triangle + bar) matching portrait card reference
+        public static readonly Geometry NextBarGeometry = Geometry.Parse("M 3.5,4 L 12.5,10 L 3.5,16 Z M 13.7,4 L 16,4 L 16,16 L 13.7,16 Z");
         // Crisp rounded Play triangle
-        public static readonly Geometry PlayGeometry = Geometry.Parse("M 6,3.5 L 18,10 L 6,16.5 Z");
-        // Crisp Pause bars
-        public static readonly Geometry PauseGeometry = Geometry.Parse("M 5,3.5 L 8.8,3.5 L 8.8,16.5 L 5,16.5 Z M 11.2,3.5 L 15,3.5 L 15,16.5 L 11.2,16.5 Z");
+        public static readonly Geometry PlayGeometry = Geometry.Parse("M 6,3.2 L 18,10 L 6,16.8 Z");
+        // Sleek rounded Pause pills matching reference
+        public static readonly Geometry PauseGeometry = Geometry.Parse("M 6.2,3 A 1.6,1.6 0 0 1 7.8,4.6 L 7.8,15.4 A 1.6,1.6 0 0 1 6.2,17 L 5.6,17 A 1.6,1.6 0 0 1 4,15.4 L 4,4.6 A 1.6,1.6 0 0 1 5.6,3 Z M 13.4,3 A 1.6,1.6 0 0 1 15,4.6 L 15,15.4 A 1.6,1.6 0 0 1 13.4,17 L 12.8,17 A 1.6,1.6 0 0 1 11.2,15.4 L 11.2,4.6 A 1.6,1.6 0 0 1 12.8,3 Z");
         // Speaker icon
         public static readonly Geometry VolumeGeometry = Geometry.Parse("M 3,7.5 L 6.5,7.5 L 11,3.5 L 11,16.5 L 6.5,12.5 L 3,12.5 Z M 13.5,6.8 C 14.8,7.9 14.8,12.1 13.5,13.2 M 15.6,4.6 C 18.2,7.1 18.2,12.9 15.6,15.4");
         // Muted speaker icon

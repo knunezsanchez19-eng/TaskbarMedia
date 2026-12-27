@@ -16,6 +16,7 @@ namespace TaskbarMedia
         public string AccentMode = "dynamic"; // dynamic, pink, green, blue, purple
         public int WidgetWidth = 292;         // 240, 292, 348
         public string WidgetPosition = "auto"; // auto, left, center, right
+        public string FlyoutStyle = "portrait"; // compact, portrait
         public bool QueueOpen = false;
         public bool ManuallyHidden = false;
 
@@ -82,6 +83,10 @@ namespace TaskbarMedia
                     {
                         s.WidgetPosition = val;
                     }
+                    else if (key == "FlyoutStyle" && (val == "compact" || val == "portrait"))
+                    {
+                        s.FlyoutStyle = val;
+                    }
                     else if (key == "QueueOpen")
                     {
                         s.QueueOpen = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
@@ -102,6 +107,7 @@ namespace TaskbarMedia
                 lines.Add("AccentMode=" + AccentMode);
                 lines.Add("WidgetWidth=" + WidgetWidth);
                 lines.Add("WidgetPosition=" + WidgetPosition);
+                lines.Add("FlyoutStyle=" + FlyoutStyle);
                 lines.Add("QueueOpen=" + (QueueOpen ? "true" : "false"));
                 File.WriteAllLines(SettingsPath, lines.ToArray());
             }

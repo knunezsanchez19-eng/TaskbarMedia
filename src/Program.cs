@@ -87,6 +87,7 @@ namespace TaskbarMedia
                 };
                 _flyout.IsCursorOverWidget = delegate() { return _widget != null && _widget.IsMouseOver; };
                 _widget.SharedContextMenu = BuildWpfContextMenu();
+                _flyout.SharedContextMenu = _widget.SharedContextMenu;
 
                 _controller.SnapshotChanged += OnSnapshotChanged;
 
@@ -229,6 +230,12 @@ namespace TaskbarMedia
             AddColorOption(colorMenu, "Violeta", "purple");
             menu.Items.Add(colorMenu);
 
+            // Flyout style submenu
+            Forms.ToolStripMenuItem styleMenu = new Forms.ToolStripMenuItem("Estilo del panel");
+            AddFlyoutStyleOption(styleMenu, "Amplio (vertical)", "portrait");
+            AddFlyoutStyleOption(styleMenu, "Compacto (horizontal)", "compact");
+            menu.Items.Add(styleMenu);
+
             // Position submenu
             string autoLabel = GetAutoPositionMenuLabel();
             Forms.ToolStripMenuItem posMenu = new Forms.ToolStripMenuItem("Posición en barra");
@@ -289,6 +296,22 @@ namespace TaskbarMedia
                 {
                     _widget.RefreshThemeAndSize();
                     _flyout.ApplySnapshot(_latestSnapshot);
+                }));
+            };
+            parent.DropDownItems.Add(mi);
+        }
+
+        private static void AddFlyoutStyleOption(Forms.ToolStripMenuItem parent, string label, string style)
+        {
+            Forms.ToolStripMenuItem mi = new Forms.ToolStripMenuItem(label);
+            mi.Checked = (_settings.FlyoutStyle == style);
+            mi.Click += delegate(object s, EventArgs e)
+            {
+                _settings.FlyoutStyle = style;
+                _settings.Save();
+                _app.Dispatcher.BeginInvoke(new Action(delegate()
+                {
+                    _flyout.ApplyLayoutStyle();
                 }));
             };
             parent.DropDownItems.Add(mi);
@@ -379,6 +402,11 @@ namespace TaskbarMedia
                 AddWpfColorOption(colorMenu, "Violeta", "purple");
                 cm.Items.Add(colorMenu);
 
+                MenuItem styleMenu = new MenuItem { Header = "Estilo del panel" };
+                AddWpfFlyoutStyleOption(styleMenu, "Amplio (vertical)", "portrait");
+                AddWpfFlyoutStyleOption(styleMenu, "Compacto (horizontal)", "compact");
+                cm.Items.Add(styleMenu);
+
                 MenuItem posMenu = new MenuItem { Header = "Posición en barra" };
                 AddWpfPositionOption(posMenu, GetAutoPositionMenuLabel(), "auto");
                 AddWpfPositionOption(posMenu, "Izquierda", "left");
@@ -427,6 +455,18 @@ namespace TaskbarMedia
                 _settings.Save();
                 _widget.RefreshThemeAndSize();
                 _flyout.ApplySnapshot(_latestSnapshot);
+            };
+            parent.Items.Add(mi);
+        }
+
+        private static void AddWpfFlyoutStyleOption(MenuItem parent, string label, string style)
+        {
+            MenuItem mi = new MenuItem { Header = label, IsChecked = (_settings.FlyoutStyle == style) };
+            mi.Click += delegate(object o, RoutedEventArgs ev)
+            {
+                _settings.FlyoutStyle = style;
+                _settings.Save();
+                _flyout.ApplyLayoutStyle();
             };
             parent.Items.Add(mi);
         }

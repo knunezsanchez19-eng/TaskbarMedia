@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -18,50 +17,125 @@ namespace TaskbarMedia
         public int DurationSec;
     }
 
-    // Lightweight loopback-only HTTP bridge (127.0.0.1:48621) for 2-way sync
-    // with Spotify's internal volume slider via the optional Spicetify extension.
-    // Falls back seamlessly to Windows CoreAudio per-app volume when not connected.
+    internal sealed class BridgeSourceState
+    {
+        public readonly object LockObj = new object();
+        public readonly ManualResetEvent CmdSignal = new ManualResetEvent(false);
+
+        public float Volume = 1f;
+        public bool Muted;
+        public bool Shuffle;
+        public bool HasQueueSupport;
+        public bool HasShuffleSupport;
+        public string ArtUrl = "";
+        public DateTime LastSeenUtc = DateTime.MinValue;
+
+        public bool HasPendingVolume;
+        public float PendingVolume;
+        public bool HasPendingMute;
+        public bool PendingToggleMute;
+        public bool PendingMuteValue;
+        public bool UseExplicitMuteValue;
+        public bool HasPendingShuffle;
+        public bool HasPendingGetQueue;
+        public string PendingPlayUri;
+
+        public List<QueueTrackItem> QueueItems = new List<QueueTrackItem>();
+        public DateTime QueueUpdatedUtc = DateTime.MinValue;
+    }
+
+    // Lightweight loopback-only multi-source HTTP bridge (127.0.0.1:48621).
+    // Supports Spotify desktop (src=spotify, default) AND browser web players (src=browser)
+    // simultaneously without clobbering each other's volume, shuffle, or queue state.
     internal sealed class SpotifyBridge : IDisposable
     {
         public const int Port = 48621;
+        public const string SourceSpotify = "spotify";
+        public const string SourceBrowser = "browser";
+        private const double ConnectedTimeoutSec = 8.0;
 
         private TcpListener _listener;
         private Thread _acceptThread;
         private volatile bool _running;
 
-        private readonly object _lock = new object();
-        private readonly ManualResetEvent _cmdSignal = new ManualResetEvent(false);
+        private readonly object _sourcesLock = new object();
+        private readonly Dictionary<string, BridgeSourceState> _sources =
+            new Dictionary<string, BridgeSourceState>(StringComparer.OrdinalIgnoreCase);
 
-        private float _volume = 1f;
-        private bool _muted;
-        private bool _shuffle;
-        private DateTime _lastSeenUtc = DateTime.MinValue;
-
-        private bool _hasPendingVolume;
-        private float _pendingVolume;
-        private bool _hasPendingMute;
-        private bool _pendingToggleMute;
-        private bool _pendingMuteValue;
-        private bool _useExplicitMuteValue;
-        private bool _hasPendingShuffle;
-        private bool _hasPendingGetQueue;
-        private string _pendingPlayUri;
-
-        private List<QueueTrackItem> _queueItems = new List<QueueTrackItem>();
-        private DateTime _queueUpdatedUtc = DateTime.MinValue;
         public event Action QueueUpdated;
 
-        private const double ConnectedTimeoutSec = 8.0;
-
-        public bool IsConnected
+        private BridgeSourceState GetOrCreateSource(string sourceKey)
         {
-            get
+            string key = NormalizeSource(sourceKey);
+            lock (_sourcesLock)
             {
-                lock (_lock)
+                BridgeSourceState st;
+                if (!_sources.TryGetValue(key, out st))
                 {
-                    return _lastSeenUtc != DateTime.MinValue &&
-                           (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
+                    st = new BridgeSourceState();
+                    _sources[key] = st;
                 }
+                return st;
+            }
+        }
+
+        private BridgeSourceState TryGetSource(string sourceKey)
+        {
+            string key = NormalizeSource(sourceKey);
+            lock (_sourcesLock)
+            {
+                BridgeSourceState st;
+                _sources.TryGetValue(key, out st);
+                return st;
+            }
+        }
+
+        private static string NormalizeSource(string sourceKey)
+        {
+            if (string.IsNullOrEmpty(sourceKey)) return SourceSpotify;
+            string lower = sourceKey.Trim().ToLowerInvariant();
+            if (lower == SourceBrowser) return SourceBrowser;
+            return SourceSpotify;
+        }
+
+        public bool IsSourceConnected(string sourceKey)
+        {
+            BridgeSourceState st = TryGetSource(sourceKey);
+            if (st == null) return false;
+            lock (st.LockObj)
+            {
+                return st.LastSeenUtc != DateTime.MinValue &&
+                       (DateTime.UtcNow - st.LastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
+            }
+        }
+
+        public bool IsConnected { get { return IsSourceConnected(SourceSpotify); } }
+
+        public bool SourceHasQueue(string sourceKey)
+        {
+            BridgeSourceState st = TryGetSource(sourceKey);
+            if (st == null) return false;
+            lock (st.LockObj)
+            {
+                bool alive = st.LastSeenUtc != DateTime.MinValue &&
+                             (DateTime.UtcNow - st.LastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
+                if (!alive) return false;
+                if (NormalizeSource(sourceKey) == SourceSpotify) return true;
+                return st.HasQueueSupport;
+            }
+        }
+
+        public bool SourceHasShuffle(string sourceKey)
+        {
+            BridgeSourceState st = TryGetSource(sourceKey);
+            if (st == null) return false;
+            lock (st.LockObj)
+            {
+                bool alive = st.LastSeenUtc != DateTime.MinValue &&
+                             (DateTime.UtcNow - st.LastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
+                if (!alive) return false;
+                if (NormalizeSource(sourceKey) == SourceSpotify) return true;
+                return st.HasShuffleSupport;
             }
         }
 
@@ -75,7 +149,7 @@ namespace TaskbarMedia
                 _running = true;
                 _acceptThread = new Thread(AcceptLoop);
                 _acceptThread.IsBackground = true;
-                _acceptThread.Name = "SpotifyBridgeAccept";
+                _acceptThread.Name = "MediaBridgeAccept";
                 _acceptThread.Start();
             }
             catch (Exception ex)
@@ -87,14 +161,23 @@ namespace TaskbarMedia
 
         public bool TryGetVolume(out float level, out bool muted)
         {
-            lock (_lock)
+            return TryGetVolume(SourceSpotify, out level, out muted);
+        }
+
+        public bool TryGetVolume(string sourceKey, out float level, out bool muted)
+        {
+            BridgeSourceState st = TryGetSource(sourceKey);
+            if (st != null)
             {
-                if (_lastSeenUtc != DateTime.MinValue &&
-                    (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec)
+                lock (st.LockObj)
                 {
-                    level = _volume;
-                    muted = _muted;
-                    return true;
+                    if (st.LastSeenUtc != DateTime.MinValue &&
+                        (DateTime.UtcNow - st.LastSeenUtc).TotalSeconds < ConnectedTimeoutSec)
+                    {
+                        level = st.Volume;
+                        muted = st.Muted;
+                        return true;
+                    }
                 }
             }
             level = 1f;
@@ -102,94 +185,134 @@ namespace TaskbarMedia
             return false;
         }
 
-        public void SetVolume(float level)
+        public void SetVolume(float level) { SetVolume(SourceSpotify, level); }
+
+        public void SetVolume(string sourceKey, float level)
         {
             level = Math.Max(0f, Math.Min(1f, level));
-            lock (_lock)
+            BridgeSourceState st = GetOrCreateSource(sourceKey);
+            lock (st.LockObj)
             {
-                _volume = level;
-                _pendingVolume = level;
-                _hasPendingVolume = true;
-                if (level > 0.005f && _muted)
+                st.Volume = level;
+                st.PendingVolume = level;
+                st.HasPendingVolume = true;
+                if (level > 0.005f && st.Muted)
                 {
-                    _muted = false;
-                    _hasPendingMute = true;
-                    _pendingToggleMute = false;
-                    _useExplicitMuteValue = true;
-                    _pendingMuteValue = false;
+                    st.Muted = false;
+                    st.HasPendingMute = true;
+                    st.PendingToggleMute = false;
+                    st.UseExplicitMuteValue = true;
+                    st.PendingMuteValue = false;
                 }
-                _cmdSignal.Set();
+                st.CmdSignal.Set();
             }
         }
 
-        public void ToggleMute()
+        public void ToggleMute() { ToggleMute(SourceSpotify); }
+
+        public void ToggleMute(string sourceKey)
         {
-            lock (_lock)
+            BridgeSourceState st = GetOrCreateSource(sourceKey);
+            lock (st.LockObj)
             {
-                _muted = !_muted;
-                _hasPendingMute = true;
-                _pendingToggleMute = true;
-                _useExplicitMuteValue = false;
-                _cmdSignal.Set();
+                st.Muted = !st.Muted;
+                st.HasPendingMute = true;
+                st.PendingToggleMute = true;
+                st.UseExplicitMuteValue = false;
+                st.CmdSignal.Set();
             }
         }
 
-        public bool TryGetShuffle(out bool isShuffle)
+        public bool TryGetShuffle(out bool isShuffle) { return TryGetShuffle(SourceSpotify, out isShuffle); }
+
+        public bool TryGetShuffle(string sourceKey, out bool isShuffle)
         {
-            lock (_lock)
+            BridgeSourceState st = TryGetSource(sourceKey);
+            if (st != null)
             {
-                if (_lastSeenUtc != DateTime.MinValue &&
-                    (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec)
+                lock (st.LockObj)
                 {
-                    isShuffle = _shuffle;
-                    return true;
+                    if (st.LastSeenUtc != DateTime.MinValue &&
+                        (DateTime.UtcNow - st.LastSeenUtc).TotalSeconds < ConnectedTimeoutSec)
+                    {
+                        isShuffle = st.Shuffle;
+                        return true;
+                    }
                 }
             }
             isShuffle = false;
             return false;
         }
 
-        public void ToggleShuffle()
+        public void ToggleShuffle() { ToggleShuffle(SourceSpotify); }
+
+        public void ToggleShuffle(string sourceKey)
         {
-            lock (_lock)
+            BridgeSourceState st = GetOrCreateSource(sourceKey);
+            lock (st.LockObj)
             {
-                _shuffle = !_shuffle;
-                _hasPendingShuffle = true;
-                _cmdSignal.Set();
+                st.Shuffle = !st.Shuffle;
+                st.HasPendingShuffle = true;
+                st.CmdSignal.Set();
             }
         }
 
-        public void RequestQueue()
+        public void RequestQueue() { RequestQueue(SourceSpotify); }
+
+        public void RequestQueue(string sourceKey)
         {
-            lock (_lock)
+            BridgeSourceState st = GetOrCreateSource(sourceKey);
+            lock (st.LockObj)
             {
-                _hasPendingGetQueue = true;
-                _cmdSignal.Set();
+                st.HasPendingGetQueue = true;
+                st.CmdSignal.Set();
             }
         }
 
-        public void PlayUri(string uri)
+        public void PlayUri(string uri) { PlayUri(SourceSpotify, uri); }
+
+        public void PlayUri(string sourceKey, string uri)
         {
             if (string.IsNullOrEmpty(uri)) return;
-            lock (_lock)
+            BridgeSourceState st = GetOrCreateSource(sourceKey);
+            lock (st.LockObj)
             {
-                _pendingPlayUri = uri;
-                _hasPendingGetQueue = true;
-                _cmdSignal.Set();
+                st.PendingPlayUri = uri;
+                st.HasPendingGetQueue = true;
+                st.CmdSignal.Set();
             }
         }
 
-        public List<QueueTrackItem> GetQueueSnapshot()
+        public List<QueueTrackItem> GetQueueSnapshot() { return GetQueueSnapshot(SourceSpotify); }
+
+        public List<QueueTrackItem> GetQueueSnapshot(string sourceKey)
         {
-            lock (_lock)
+            BridgeSourceState st = TryGetSource(sourceKey);
+            if (st == null) return new List<QueueTrackItem>();
+            lock (st.LockObj)
             {
-                return new List<QueueTrackItem>(_queueItems);
+                return new List<QueueTrackItem>(st.QueueItems);
             }
         }
 
-        public DateTime QueueUpdatedUtc
+        public bool TryGetArtUrl(string sourceKey, out string artUrl)
         {
-            get { lock (_lock) { return _queueUpdatedUtc; } }
+            BridgeSourceState st = TryGetSource(sourceKey);
+            if (st != null)
+            {
+                lock (st.LockObj)
+                {
+                    if (st.LastSeenUtc != DateTime.MinValue &&
+                        (DateTime.UtcNow - st.LastSeenUtc).TotalSeconds < ConnectedTimeoutSec &&
+                        !string.IsNullOrEmpty(st.ArtUrl))
+                    {
+                        artUrl = st.ArtUrl;
+                        return true;
+                    }
+                }
+            }
+            artUrl = "";
+            return false;
         }
 
         private void AcceptLoop()
@@ -227,9 +350,7 @@ namespace TaskbarMedia
                     string req = Encoding.UTF8.GetString(buf, 0, read);
                     int headerEnd = req.IndexOf("\r\n\r\n", StringComparison.Ordinal);
                     if (headerEnd < 0)
-                    {
                         headerEnd = req.IndexOf("\n\n", StringComparison.Ordinal);
-                    }
 
                     int lineEnd = req.IndexOf("\r\n", StringComparison.Ordinal);
                     if (lineEnd <= 0) lineEnd = req.IndexOf('\n');
@@ -248,6 +369,9 @@ namespace TaskbarMedia
                         return;
                     }
 
+                    string srcKey = ExtractQueryParam(pathAndQuery, "src");
+                    if (string.IsNullOrEmpty(srcKey)) srcKey = SourceSpotify;
+
                     if (method == "POST" && pathAndQuery.StartsWith("/queue", StringComparison.OrdinalIgnoreCase))
                     {
                         string headers = headerEnd >= 0 ? req.Substring(0, headerEnd) : req;
@@ -255,7 +379,6 @@ namespace TaskbarMedia
                         string body = "";
                         if (headerEnd >= 0)
                         {
-                            // Compute exact byte offset of body start so UTF-8 multi-byte characters stay aligned
                             int bodyStartByte = FindBodyStartByte(buf, read);
                             if (bodyStartByte >= 0)
                             {
@@ -275,11 +398,13 @@ namespace TaskbarMedia
                         }
 
                         List<QueueTrackItem> parsed = ParseQueueJson(body);
-                        lock (_lock)
+                        BridgeSourceState st = GetOrCreateSource(srcKey);
+                        lock (st.LockObj)
                         {
-                            _lastSeenUtc = DateTime.UtcNow;
-                            _queueItems = parsed;
-                            _queueUpdatedUtc = DateTime.UtcNow;
+                            st.LastSeenUtc = DateTime.UtcNow;
+                            st.QueueItems = parsed;
+                            st.QueueUpdatedUtc = DateTime.UtcNow;
+                            if (parsed.Count > 0) st.HasQueueSupport = true;
                         }
                         Action handler = QueueUpdated;
                         if (handler != null) handler();
@@ -289,7 +414,7 @@ namespace TaskbarMedia
 
                     if (pathAndQuery.StartsWith("/queue", StringComparison.OrdinalIgnoreCase))
                     {
-                        List<QueueTrackItem> snap = GetQueueSnapshot();
+                        List<QueueTrackItem> snap = GetQueueSnapshot(srcKey);
                         StringBuilder sb = new StringBuilder();
                         sb.Append("[");
                         for (int i = 0; i < snap.Count; i++)
@@ -308,22 +433,7 @@ namespace TaskbarMedia
 
                     if (pathAndQuery.StartsWith("/status", StringComparison.OrdinalIgnoreCase))
                     {
-                        float v;
-                        bool m;
-                        bool sh;
-                        bool conn;
-                        lock (_lock)
-                        {
-                            v = _volume;
-                            m = _muted;
-                            sh = _shuffle;
-                            conn = _lastSeenUtc != DateTime.MinValue &&
-                                   (DateTime.UtcNow - _lastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
-                        }
-                        string statusJson = string.Format(
-                            CultureInfo.InvariantCulture,
-                            "{{\"connected\":{0},\"volume\":{1:0.###},\"muted\":{2},\"shuffle\":{3}}}",
-                            conn ? "true" : "false", v, m ? "true" : "false", sh ? "true" : "false");
+                        string statusJson = BuildStatusJson(srcKey);
                         WriteResponse(stream, "200 OK", "application/json", statusJson);
                         return;
                     }
@@ -331,18 +441,18 @@ namespace TaskbarMedia
                     if (pathAndQuery.StartsWith("/wait", StringComparison.OrdinalIgnoreCase) ||
                         pathAndQuery.StartsWith("/sync", StringComparison.OrdinalIgnoreCase))
                     {
-                        bool immediate = false;
-                        ParseSyncQuery(pathAndQuery, out immediate);
+                        bool immediate;
+                        BridgeSourceState st = GetOrCreateSource(srcKey);
+                        ParseSyncQuery(st, pathAndQuery, out immediate);
 
-                        string cmdJson = "{}";
-                        bool hasCmd = TryDequeueCommand(out cmdJson);
+                        string cmdJson;
+                        bool hasCmd = TryDequeueCommand(st, out cmdJson);
 
-                        // Long-poll gently (up to 3 s) so idle traffic drops ~60% while drags arrive in < 2 ms
                         if (!hasCmd && !immediate && pathAndQuery.StartsWith("/wait", StringComparison.OrdinalIgnoreCase))
                         {
-                            _cmdSignal.WaitOne(3000);
+                            st.CmdSignal.WaitOne(3000);
                             if (!_running) return;
-                            hasCmd = TryDequeueCommand(out cmdJson);
+                            hasCmd = TryDequeueCommand(st, out cmdJson);
                         }
 
                         WriteResponse(stream, "200 OK", "application/json", hasCmd ? cmdJson : "{}");
@@ -358,13 +468,55 @@ namespace TaskbarMedia
             }
         }
 
-        private void ParseSyncQuery(string pathAndQuery, out bool immediate)
+        private string BuildStatusJson(string srcKey)
+        {
+            BridgeSourceState st = TryGetSource(srcKey);
+            float v = 1f;
+            bool m = false;
+            bool sh = false;
+            bool conn = false;
+            if (st != null)
+            {
+                lock (st.LockObj)
+                {
+                    v = st.Volume;
+                    m = st.Muted;
+                    sh = st.Shuffle;
+                    conn = st.LastSeenUtc != DateTime.MinValue &&
+                           (DateTime.UtcNow - st.LastSeenUtc).TotalSeconds < ConnectedTimeoutSec;
+                }
+            }
+            bool spConn = IsSourceConnected(SourceSpotify);
+            bool brConn = IsSourceConnected(SourceBrowser);
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"connected\":{0},\"volume\":{1:0.###},\"muted\":{2},\"shuffle\":{3},\"sources\":{{\"spotify\":{4},\"browser\":{5}}}}}",
+                conn ? "true" : "false", v, m ? "true" : "false", sh ? "true" : "false",
+                spConn ? "true" : "false", brConn ? "true" : "false");
+        }
+
+        private static string ExtractQueryParam(string pathAndQuery, string key)
+        {
+            int qIdx = pathAndQuery.IndexOf('?');
+            if (qIdx < 0 || qIdx + 1 >= pathAndQuery.Length) return null;
+            string[] pairs = pathAndQuery.Substring(qIdx + 1).Split('&');
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                int eq = pairs[i].IndexOf('=');
+                if (eq <= 0) continue;
+                if (string.Equals(pairs[i].Substring(0, eq), key, StringComparison.OrdinalIgnoreCase))
+                    return pairs[i].Substring(eq + 1);
+            }
+            return null;
+        }
+
+        private static void ParseSyncQuery(BridgeSourceState st, string pathAndQuery, out bool immediate)
         {
             immediate = false;
             int qIdx = pathAndQuery.IndexOf('?');
             if (qIdx < 0 || qIdx + 1 >= pathAndQuery.Length)
             {
-                lock (_lock) { _lastSeenUtc = DateTime.UtcNow; }
+                lock (st.LockObj) { st.LastSeenUtc = DateTime.UtcNow; }
                 return;
             }
 
@@ -373,6 +525,9 @@ namespace TaskbarMedia
             float? parsedVol = null;
             bool? parsedMute = null;
             bool? parsedShuffle = null;
+            bool? parsedCanShuffle = null;
+            bool? parsedCanQueue = null;
+            string parsedArtUrl = null;
 
             for (int i = 0; i < pairs.Length; i++)
             {
@@ -384,9 +539,7 @@ namespace TaskbarMedia
                 {
                     float fv;
                     if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out fv))
-                    {
                         parsedVol = Math.Max(0f, Math.Min(1f, fv));
-                    }
                 }
                 else if (k == "m")
                 {
@@ -396,38 +549,64 @@ namespace TaskbarMedia
                 {
                     parsedShuffle = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
                 }
+                else if (k == "cansh")
+                {
+                    parsedCanShuffle = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
+                }
+                else if (k == "canq")
+                {
+                    parsedCanQueue = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
+                }
+                else if (k == "art")
+                {
+                    try
+                    {
+                        string decoded = Uri.UnescapeDataString(val);
+                        if (decoded.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                            decoded.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            parsedArtUrl = decoded;
+                        }
+                    }
+                    catch { }
+                }
                 else if (k == "now" && val == "1")
                 {
                     immediate = true;
                 }
             }
 
-            lock (_lock)
+            lock (st.LockObj)
             {
-                _lastSeenUtc = DateTime.UtcNow;
-                // Do not clobber our optimistic value while a local command is still waiting to be sent
-                if (!_hasPendingVolume && parsedVol.HasValue)
-                    _volume = parsedVol.Value;
-                if (!_hasPendingMute && parsedMute.HasValue)
-                    _muted = parsedMute.Value;
-                if (!_hasPendingShuffle && parsedShuffle.HasValue)
-                    _shuffle = parsedShuffle.Value;
+                st.LastSeenUtc = DateTime.UtcNow;
+                if (!st.HasPendingVolume && parsedVol.HasValue)
+                    st.Volume = parsedVol.Value;
+                if (!st.HasPendingMute && parsedMute.HasValue)
+                    st.Muted = parsedMute.Value;
+                if (!st.HasPendingShuffle && parsedShuffle.HasValue)
+                    st.Shuffle = parsedShuffle.Value;
+                if (parsedCanShuffle.HasValue)
+                    st.HasShuffleSupport = parsedCanShuffle.Value;
+                if (parsedCanQueue.HasValue)
+                    st.HasQueueSupport = parsedCanQueue.Value;
+                if (parsedArtUrl != null)
+                    st.ArtUrl = parsedArtUrl;
             }
         }
 
-        private bool TryDequeueCommand(out string json)
+        private static bool TryDequeueCommand(BridgeSourceState st, out string json)
         {
-            lock (_lock)
+            lock (st.LockObj)
             {
-                bool hasV = _hasPendingVolume;
-                bool hasM = _hasPendingMute;
-                bool hasS = _hasPendingShuffle;
-                bool hasQ = _hasPendingGetQueue;
-                string playUri = _pendingPlayUri;
+                bool hasV = st.HasPendingVolume;
+                bool hasM = st.HasPendingMute;
+                bool hasS = st.HasPendingShuffle;
+                bool hasQ = st.HasPendingGetQueue;
+                string playUri = st.PendingPlayUri;
                 bool hasP = !string.IsNullOrEmpty(playUri);
                 if (!hasV && !hasM && !hasS && !hasQ && !hasP)
                 {
-                    _cmdSignal.Reset();
+                    st.CmdSignal.Reset();
                     json = "{}";
                     return false;
                 }
@@ -438,47 +617,47 @@ namespace TaskbarMedia
                 if (hasV)
                 {
                     sb.Append("\"setVolume\":");
-                    sb.Append(_pendingVolume.ToString("0.###", CultureInfo.InvariantCulture));
-                    _hasPendingVolume = false;
+                    sb.Append(st.PendingVolume.ToString("0.###", CultureInfo.InvariantCulture));
+                    st.HasPendingVolume = false;
                     first = false;
                 }
                 if (hasM)
                 {
                     if (!first) sb.Append(",");
-                    if (_useExplicitMuteValue)
+                    if (st.UseExplicitMuteValue)
                     {
                         sb.Append("\"setMute\":");
-                        sb.Append(_pendingMuteValue ? "true" : "false");
+                        sb.Append(st.PendingMuteValue ? "true" : "false");
                     }
-                    else if (_pendingToggleMute)
+                    else if (st.PendingToggleMute)
                     {
                         sb.Append("\"toggleMute\":true");
                     }
-                    _hasPendingMute = false;
+                    st.HasPendingMute = false;
                     first = false;
                 }
                 if (hasS)
                 {
                     if (!first) sb.Append(",");
                     sb.Append("\"toggleShuffle\":true");
-                    _hasPendingShuffle = false;
+                    st.HasPendingShuffle = false;
                     first = false;
                 }
                 if (hasP)
                 {
                     if (!first) sb.Append(",");
                     sb.Append("\"playUri\":\"").Append(EscapeJson(playUri)).Append("\"");
-                    _pendingPlayUri = null;
+                    st.PendingPlayUri = null;
                     first = false;
                 }
                 if (hasQ)
                 {
                     if (!first) sb.Append(",");
                     sb.Append("\"getQueue\":true");
-                    _hasPendingGetQueue = false;
+                    st.HasPendingGetQueue = false;
                 }
                 sb.Append("}");
-                _cmdSignal.Reset();
+                st.CmdSignal.Reset();
                 json = sb.ToString();
                 return true;
             }
@@ -549,7 +728,7 @@ namespace TaskbarMedia
             return sb.ToString();
         }
 
-        // Minimal dependency-free JSON parser for [{"t":"...","a":"...","u":"...","d":123}, ...]
+        // Minimal dependency-free JSON parser for [{"t":"...","a":"...","u":"...","i":"...","d":123}, ...]
         private static List<QueueTrackItem> ParseQueueJson(string json)
         {
             List<QueueTrackItem> result = new List<QueueTrackItem>();
@@ -661,7 +840,13 @@ namespace TaskbarMedia
         public void Dispose()
         {
             _running = false;
-            try { _cmdSignal.Set(); } catch { }
+            lock (_sourcesLock)
+            {
+                foreach (BridgeSourceState st in _sources.Values)
+                {
+                    try { st.CmdSignal.Set(); } catch { }
+                }
+            }
             try
             {
                 if (_listener != null)

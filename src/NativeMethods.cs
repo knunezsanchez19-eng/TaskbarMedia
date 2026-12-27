@@ -1,8 +1,11 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 namespace TaskbarMedia
@@ -430,6 +433,126 @@ namespace TaskbarMedia
             SetTaskbarOwner(hwnd);
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        private static extern void SHCreateItemFromParsingName(
+            [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+            IntPtr pbc,
+            [MarshalAs(UnmanagedType.LPStruct)] Guid riid,
+            [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SIZE
+        {
+            public int cx;
+            public int cy;
+            public SIZE(int cx, int cy) { this.cx = cx; this.cy = cy; }
+        }
+
+        [ComImport]
+        [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellItemImageFactory
+        {
+            [PreserveSig]
+            int GetImage(SIZE size, int flags, out IntPtr phbm);
+        }
+
+        private const int SIIGBF_ICONONLY = 0x04;
+        private const int SIIGBF_BIGGERSIZEOK = 0x01;
+        private static readonly Guid IID_IShellItemImageFactory = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+
+        private static BitmapSource TryGetHighResShellIcon(string exePath, int size)
+        {
+            IShellItemImageFactory factory = null;
+            IntPtr hBmp = IntPtr.Zero;
+            try
+            {
+                SHCreateItemFromParsingName(exePath, IntPtr.Zero, IID_IShellItemImageFactory, out factory);
+                if (factory != null && factory.GetImage(new SIZE(size, size), SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, out hBmp) == 0 && hBmp != IntPtr.Zero)
+                {
+                    BitmapSource src = Imaging.CreateBitmapSourceFromHBitmap(
+                        hBmp,
+                        IntPtr.Zero,
+                        Int32Rect.Empty,
+                        BitmapSizeOptions.FromEmptyOptions());
+                    src.Freeze();
+                    return src;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
+                if (factory != null) Marshal.ReleaseComObject(factory);
+            }
+            return null;
+        }
+
+        public static BitmapSource TryExtractProcessIcon(string[] processNames)
+        {
+            if (processNames == null || processNames.Length == 0) return null;
+            for (int i = 0; i < processNames.Length; i++)
+            {
+                Process[] procs = null;
+                try
+                {
+                    procs = Process.GetProcessesByName(processNames[i]);
+                    for (int j = 0; j < procs.Length; j++)
+                    {
+                        try
+                        {
+                            string path = null;
+                            try { path = procs[j].MainModule.FileName; } catch { }
+                            if (string.IsNullOrEmpty(path)) continue;
+
+                            // Prefer true 64x64 / 128x128 shell icon for razor-sharp rendering
+                            BitmapSource hd = TryGetHighResShellIcon(path, 64);
+                            if (hd != null) return hd;
+
+                            using (Icon ico = Icon.ExtractAssociatedIcon(path))
+                            {
+                                if (ico == null) continue;
+                                using (Bitmap bmp = ico.ToBitmap())
+                                {
+                                    IntPtr hBmp = bmp.GetHbitmap();
+                                    try
+                                    {
+                                        BitmapSource src = Imaging.CreateBitmapSourceFromHBitmap(
+                                            hBmp,
+                                            IntPtr.Zero,
+                                            Int32Rect.Empty,
+                                            BitmapSizeOptions.FromEmptyOptions());
+                                        src.Freeze();
+                                        return src;
+                                    }
+                                    finally
+                                    {
+                                        DeleteObject(hBmp);
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    if (procs != null)
+                    {
+                        for (int j = 0; j < procs.Length; j++)
+                        {
+                            try { procs[j].Dispose(); } catch { }
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
 
         public static void BringProcessWindowToFront(string[] processNames)
         {
