@@ -7,17 +7,31 @@
     const host = location.hostname.toLowerCase();
 
     function getSite() {
-        if (host.includes("music.youtube.com")) return "ytmusic";
-        if (host.includes("youtube.com")) return "youtube";
-        if (host.includes("music.apple.com")) return "applemusic";
-        if (host.includes("open.spotify.com")) return "spotifyweb";
-        if (host.includes("deezer.com")) return "deezer";
-        if (host.includes("soundcloud.com")) return "soundcloud";
-        if (host.includes("tidal.com")) return "tidal";
+        if (host === "music.youtube.com") return "ytmusic";
+        if (host === "youtube.com" || host.endsWith(".youtube.com")) return "youtube";
+        if (host === "music.apple.com") return "applemusic";
+        if (host === "open.spotify.com") return "spotifyweb";
+        if (host === "deezer.com" || host.endsWith(".deezer.com")) return "deezer";
+        if (host === "soundcloud.com" || host.endsWith(".soundcloud.com")) return "soundcloud";
+        if (host === "tidal.com" || host.endsWith(".tidal.com")) return "tidal";
         return "other";
     }
 
     const site = getSite();
+    const isKnownSite = site !== "other";
+    let hadActiveMedia = false;
+
+    function isMeaningfulMediaEl(el) {
+        if (!el) return false;
+        if (isKnownSite) return true;
+        if (hadActiveMedia) return true;
+        if (el.tagName === "AUDIO") return true;
+        if (!el.muted && el.volume > 0) return true;
+        try {
+            if (navigator.mediaSession && navigator.mediaSession.metadata) return true;
+        } catch (_) {}
+        return false;
+    }
 
     function getPrimaryMediaEl() {
         const els = Array.from(document.querySelectorAll("video, audio"));
@@ -265,15 +279,49 @@
         return false;
     });
 
-    // Report state smoothly when playing or when local volume/shuffle changes
+    // Report state smoothly when playing or when local volume/shuffle changes.
+    // On unknown websites, stay completely quiet until real media plays to avoid noise/overhead.
     let lastHash = "";
     let lastQueuePush = 0;
+    let pollTimer = null;
+
+    function ensurePollTimer() {
+        if (pollTimer != null) return;
+        pollTimer = setInterval(tick, isKnownSite ? 400 : 800);
+    }
+
+    function stopPollTimerIfIdle() {
+        if (isKnownSite || pollTimer == null) return;
+        const media = getPrimaryMediaEl();
+        const playing = media ? (!media.paused && !media.ended) : false;
+        if (!playing) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+        }
+    }
+
     function tick() {
+        const media = getPrimaryMediaEl();
+        if (!isKnownSite) {
+            if (media && !media.paused && !media.ended && isMeaningfulMediaEl(media)) {
+                hadActiveMedia = true;
+            }
+            if (!hadActiveMedia) {
+                stopPollTimerIfIdle();
+                return;
+            }
+        }
+
         const st = readState();
         const hash = `${st.playing ? 1 : 0}|${st.v.toFixed(2)}|${st.m ? 1 : 0}|${st.sh ? 1 : 0}|${st.canSh ? 1 : 0}|${st.canQ ? 1 : 0}|${st.art || ""}`;
         if (hash !== lastHash || st.playing) {
             lastHash = hash;
             safeSend({ type: "state", state: st });
+        }
+        if (st.playing) {
+            ensurePollTimer();
+        } else {
+            stopPollTimerIfIdle();
         }
         // Keep queue fresh on Spotify Web / YouTube Music / Apple Music Web while open
         const now = Date.now();
@@ -286,6 +334,22 @@
         }
     }
 
-    setInterval(tick, 400);
+    function onMediaEvent(e) {
+        const t = e && e.target;
+        if (!t || (t.tagName !== "AUDIO" && t.tagName !== "VIDEO")) return;
+        if (!isKnownSite && !t.paused && !t.ended && isMeaningfulMediaEl(t)) {
+            hadActiveMedia = true;
+            ensurePollTimer();
+        }
+        tick();
+    }
+
+    ["play", "playing", "pause", "ended", "volumechange"].forEach((evt) => {
+        document.addEventListener(evt, onMediaEvent, true);
+    });
+
+    if (isKnownSite) {
+        ensurePollTimer();
+    }
     tick();
 })();

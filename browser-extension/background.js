@@ -107,7 +107,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
             pollLoop();
         }
     } else if (msg.type === "queue" && Array.isArray(msg.items)) {
-        pushQueueToBridge(msg.items);
+        if (activeTabId == null || activeTabId === tabId) {
+            pushQueueToBridge(msg.items);
+        }
     }
     return false;
 });
@@ -116,6 +118,29 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     if (activeTabId === tabId) {
         activeTabId = null;
     }
+});
+
+function injectIntoExistingTabs() {
+    if (!chrome.scripting || typeof chrome.scripting.executeScript !== "function") return;
+    chrome.tabs.query({ url: ["http://*/*", "https://*/*"] }, (tabs) => {
+        if (chrome.runtime.lastError || !Array.isArray(tabs)) return;
+        for (const tab of tabs) {
+            if (!tab || tab.id == null || tab.discarded) continue;
+            try {
+                const p = chrome.scripting.executeScript({
+                    target: { tabId: tab.id },
+                    files: ["content.js"]
+                });
+                if (p && typeof p.catch === "function") {
+                    p.catch(() => {});
+                }
+            } catch (_) {}
+        }
+    });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+    injectIntoExistingTabs();
 });
 
 pollLoop();

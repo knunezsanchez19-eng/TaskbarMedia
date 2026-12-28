@@ -1,18 +1,12 @@
 {
   "manifest_version": 3,
   "name": "TaskbarMedia Sync",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Sincroniza el volumen interno, el modo aleatorio y la cola de reproducción de navegadores con TaskbarMedia (Windows 10/11).",
-  "permissions": ["tabs"],
+  "permissions": ["tabs", "scripting"],
   "host_permissions": [
-    "http://127.0.0.1:48621/*",
-    "https://music.youtube.com/*",
-    "https://www.youtube.com/*",
-    "https://music.apple.com/*",
-    "https://open.spotify.com/*",
-    "https://www.deezer.com/*",
-    "https://soundcloud.com/*",
-    "https://listen.tidal.com/*"
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -20,13 +14,8 @@
   "content_scripts": [
     {
       "matches": [
-        "https://music.youtube.com/*",
-        "https://www.youtube.com/*",
-        "https://music.apple.com/*",
-        "https://open.spotify.com/*",
-        "https://www.deezer.com/*",
-        "https://soundcloud.com/*",
-        "https://listen.tidal.com/*"
+        "http://*/*",
+        "https://*/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle"

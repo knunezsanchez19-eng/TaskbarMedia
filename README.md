@@ -57,6 +57,8 @@ Esto genera `TaskbarMedia.exe` y `app.ico`.
 
 ## Estructura del proyecto
 ```text
+TaskbarMedia-Extension.zip  # Extensión universal lista para descomprimir e instalar en el navegador
+
 src/
 ├── Program.cs              # Punto de entrada, instancia única, bandeja y menús
 ├── MediaController.cs      # Integración WinRT GSMTC (sesiones, metadatos, carátulas, controles)
@@ -75,9 +77,27 @@ spicetify-extension/
 browser-extension/
 ├── manifest.json           # Extensión universal MV3 (Chrome, Brave, Edge, Opera, Vivaldi, Firefox 121+)
 ├── background.js           # Service worker que conecta el navegador con 127.0.0.1:48621?src=browser
-├── content.js              # Control de YouTube Music, YouTube, Apple Music Web, Spotify Web, Deezer, SoundCloud y TIDAL Web
-└── README.md               # Instrucciones de instalación en navegador
+├── content.js              # Detección automática en cualquier sitio web y control dedicado de plataformas
+└── README.md               # Manual completo de instalación en navegador
 ```
+
+## Extensión de navegador (opcional)
+Permite sincronizar **volumen interno, silencio, botón de aleatorio, cola de reproducción y carátulas HD** desde cualquier sitio web (con soporte dedicado para **YouTube Music, YouTube, Apple Music Web, Spotify Web, Deezer, SoundCloud y TIDAL Web**).
+
+> La extensión detecta los sitios `http://` y `https://` **automáticamente**, sin necesidad de cambiar manualmente los permisos de datos del sitio, y solo se activa cuando hay reproducción real.
+
+1. Descarga [`TaskbarMedia-Extension.zip`](./TaskbarMedia-Extension.zip) (también disponible en la pestaña [Releases](https://github.com/knunezsanchez19-eng/TaskbarMedia/releases/latest)) y **descomprímelo** en una carpeta fija de tu PC.
+2. Instálala según tu navegador:
+   - **Chrome** (`chrome://extensions`), **Brave** (`brave://extensions`), **Edge** (`edge://extensions`), **Opera / Opera GX** (`opera://extensions`) o **Vivaldi** (`vivaldi://extensions`):
+     1. Activa **Modo de desarrollador**.
+     2. Pulsa **Cargar descomprimida** (en Edge: *Cargar extensión desempaquetada*).
+     3. Selecciona la carpeta descomprimida donde está `manifest.json`.
+   - **Firefox 121+ / LibreWolf / Waterfox / Floorp / Zen** (`about:debugging#/runtime/this-firefox`):
+     1. Pulsa **Cargar complemento temporal…**.
+     2. Selecciona `manifest.json` dentro de la carpeta descomprimida.
+3. Abre **TaskbarMedia.exe** y reproduce audio o video en cualquier pestaña. Se vinculará automáticamente sin interferir con la app de escritorio de **Spotify**.
+
+Consulta el manual completo en [`browser-extension/README.md`](./browser-extension/README.md).
 
 ## Sincronización bidireccional de volumen con Spotify (opcional)
 Sin Spicetify, la barra de volumen controla el **volumen por app de Windows (CoreAudio)**. Si usas **Spicetify**, puedes vincularla directamente a la barra interna de Spotify (en ambos sentidos):
