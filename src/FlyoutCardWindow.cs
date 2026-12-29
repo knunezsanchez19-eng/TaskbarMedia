@@ -1173,6 +1173,8 @@ namespace TaskbarMedia
             {
                 _activeArtTrackKey = trackKey;
                 _activeHdUrl = "";
+                if (_isOpen && _queueExpanded && bridgeSrc != null && _spotifyBridge != null)
+                    _spotifyBridge.RequestQueue(bridgeSrc);
             }
 
             if (string.IsNullOrEmpty(_activeHdUrl))
