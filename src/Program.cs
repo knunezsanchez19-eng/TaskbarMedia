@@ -35,10 +35,13 @@ namespace TaskbarMedia
             NativeMethods.EnablePerMonitorDpi();
 
             // Enable TLS 1.2 for .NET Framework 4.x standalone executables (required for Spotify CDN album art)
+            // Keep HTTP/TLS idle connection pool tight so handles don't accumulate over hours
             try
             {
                 System.Net.ServicePointManager.SecurityProtocol |=
                     (System.Net.SecurityProtocolType)3072 | (System.Net.SecurityProtocolType)768;
+                System.Net.ServicePointManager.DefaultConnectionLimit = 4;
+                System.Net.ServicePointManager.MaxServicePointIdleTime = 5000;
             }
             catch { }
 
@@ -106,6 +109,7 @@ namespace TaskbarMedia
                     {
                         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true);
                         GC.WaitForPendingFinalizers();
+                        NativeMethods.TrimWorkingSet();
                     }
                     catch { }
                 });

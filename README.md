@@ -34,11 +34,11 @@ Compilado directamente con C# / WPF / WinRT (`csc.exe` incluido en Windows) — 
   - **Iniciar con Windows**.
 
 ## Rendimiento
-Optimizado con renderizado ligero de WPF (`RenderMode.SoftwareOnly`), sombra multicapa sin `DropShadowEffect`, caché de metadatos WinRT y limpieza estricta de handles:
+Optimizado con renderizado ligero de WPF (`RenderMode.SoftwareOnly`), sombra multicapa sin `DropShadowEffect`, cachés acotados de portadas, conexiones HTTP sin `KeepAlive` persistente y recorte automático de memoria en reposo (`SetProcessWorkingSetSize`):
 - **CPU:** `~0.1%` en reposo
-- **RAM:** `~73–83 MB` Working Set (`~43–49 MB` privada)
-- **Handles:** `~485–615`
-- **Binario:** `~128 KB` portátil
+- **RAM:** `~16 MB` Working Set en reposo (`~50 MB` privada)
+- **Handles:** `~575–765`
+- **Binario:** `~135 KB` portátil
 
 ## Compilación
 Requiere únicamente Windows 10/11 (usa `csc.exe` de .NET Framework 4.x incluido en el sistema):

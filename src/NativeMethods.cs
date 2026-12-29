@@ -554,6 +554,21 @@ namespace TaskbarMedia
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+        public static void TrimWorkingSet()
+        {
+            try
+            {
+                using (Process p = Process.GetCurrentProcess())
+                {
+                    SetProcessWorkingSetSize(p.Handle, new IntPtr(-1), new IntPtr(-1));
+                }
+            }
+            catch { }
+        }
+
         public static void BringProcessWindowToFront(string[] processNames)
         {
             if (processNames == null || processNames.Length == 0) return;

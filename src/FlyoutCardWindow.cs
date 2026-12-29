@@ -88,8 +88,20 @@ namespace TaskbarMedia
         private readonly HashSet<string> _hdArtInFlight = new HashSet<string>(StringComparer.Ordinal);
         private string _activeHdUrl = "";
         private string _activeArtTrackKey = "";
+        private DateTime _lastMemTrimUtc = DateTime.MinValue;
         private readonly Dictionary<string, BitmapSource> _appIconCache =
             new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly SolidColorBrush SharedHoverBrush = CreateFrozenBrush(0x28, 0xFF, 0xFF, 0xFF);
+        private static readonly SolidColorBrush SharedActiveTabBrush = CreateFrozenBrush(0x36, 0xFF, 0xFF, 0xFF);
+        private static readonly SolidColorBrush SharedTabHoverBrush = CreateFrozenBrush(0x1E, 0xFF, 0xFF, 0xFF);
+
+        private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+        {
+            SolidColorBrush br = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            br.Freeze();
+            return br;
+        }
 
         private const double PortraitWidth = 326;
         private const double PortraitCollapsedHeight = 466;
@@ -879,7 +891,7 @@ namespace TaskbarMedia
             btn.Child = inner;
             btn.MouseEnter += delegate(object s, MouseEventArgs e)
             {
-                btn.Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                btn.Background = SharedHoverBrush;
                 scale.ScaleX = 1.06;
                 scale.ScaleY = 1.06;
             };
@@ -1045,9 +1057,49 @@ namespace TaskbarMedia
             fade.EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn };
             fade.Completed += delegate(object s, EventArgs args)
             {
-                if (!_isOpen) Hide();
+                if (!_isOpen)
+                {
+                    Hide();
+                    TrimIdleMemory();
+                }
             };
             BeginAnimation(OpacityProperty, fade);
+        }
+
+        private void TrimIdleMemory()
+        {
+            // Keep only active HD cover; clear queue thumbnails when queue is collapsed
+            if (_hdArtCache.Count > 1)
+            {
+                BitmapImage keep = null;
+                if (!string.IsNullOrEmpty(_activeHdUrl))
+                    _hdArtCache.TryGetValue(_activeHdUrl, out keep);
+                _hdArtCache.Clear();
+                if (keep != null && !string.IsNullOrEmpty(_activeHdUrl))
+                    _hdArtCache[_activeHdUrl] = keep;
+            }
+            if (!_queueExpanded && _queueArtCache.Count > 0)
+            {
+                _queueArtCache.Clear();
+            }
+            else if (_queueArtCache.Count > 18)
+            {
+                _queueArtCache.Clear();
+            }
+
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastMemTrimUtc).TotalSeconds < 20) return;
+            _lastMemTrimUtc = now;
+
+            Task.Run(delegate()
+            {
+                try
+                {
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, false);
+                    NativeMethods.TrimWorkingSet();
+                }
+                catch { }
+            });
         }
 
         private void ToggleQueuePanel()
@@ -1110,7 +1162,7 @@ namespace TaskbarMedia
                 _queueBtnIcon.Fill = muted;
                 _queueBtnDot.Visibility = Visibility.Collapsed;
                 _queueBtn.Background = _queueBtn.IsMouseOver
-                    ? new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF))
+                    ? SharedHoverBrush
                     : Brushes.Transparent;
             }
         }
@@ -1240,13 +1292,14 @@ namespace TaskbarMedia
             string expectedTrack = _activeArtTrackKey;
             Task.Run(delegate()
             {
-                BitmapImage bmp = DownloadBitmap(hdUrl, 360);
+                // 300px stays razor-sharp even at 200% DPI for the 148x148 frame while using ~30% less RAM than 360px
+                BitmapImage bmp = DownloadBitmap(hdUrl, 300);
                 lock (_hdArtInFlight) { _hdArtInFlight.Remove(hdUrl); }
                 if (bmp == null) return;
 
                 Dispatcher.BeginInvoke(new Action(delegate()
                 {
-                    if (_hdArtCache.Count > 16) _hdArtCache.Clear();
+                    if (_hdArtCache.Count >= 4) _hdArtCache.Clear();
                     _hdArtCache[hdUrl] = bmp;
                     // Apply only if this URL is still for the active bridge source
                     string currentUrl;
@@ -1274,11 +1327,12 @@ namespace TaskbarMedia
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.UserAgent = "Mozilla/5.0";
+                req.KeepAlive = false;
                 req.Timeout = 5000;
                 req.ReadWriteTimeout = 5000;
                 using (WebResponse resp = req.GetResponse())
                 using (Stream stream = resp.GetResponseStream())
-                using (MemoryStream ms = new MemoryStream())
+                using (MemoryStream ms = new MemoryStream(16384))
                 {
                     byte[] tmp = new byte[4096];
                     int n;
@@ -1329,9 +1383,7 @@ namespace TaskbarMedia
                     Width = 30, Height = 24, CornerRadius = new CornerRadius(7),
                     UseLayoutRounding = true, SnapsToDevicePixels = true,
                     Cursor = Cursors.Hand,
-                    Background = isActive
-                        ? new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF))
-                        : Brushes.Transparent,
+                    Background = isActive ? SharedActiveTabBrush : Brushes.Transparent,
                     Opacity = isActive ? 1.0 : 0.55
                 };
                 tab.Child = CreateAppLogoVisual(item.DisplayName, item.ProcessNames, isActive);
@@ -1342,15 +1394,13 @@ namespace TaskbarMedia
                     if (!isActive)
                     {
                         tab.Opacity = 0.90;
-                        tab.Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+                        tab.Background = SharedTabHoverBrush;
                     }
                 };
                 tab.MouseLeave += delegate(object s, MouseEventArgs e)
                 {
                     tab.Opacity = isActive ? 1.0 : 0.55;
-                    tab.Background = isActive
-                        ? new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF))
-                        : Brushes.Transparent;
+                    tab.Background = isActive ? SharedActiveTabBrush : Brushes.Transparent;
                 };
                 tab.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
                 {
@@ -1775,7 +1825,7 @@ namespace TaskbarMedia
                 {
                     Dispatcher.BeginInvoke(new Action(delegate()
                     {
-                        if (_queueArtCache.Count > 36) _queueArtCache.Clear();
+                        if (_queueArtCache.Count >= 18) _queueArtCache.Clear();
                         _queueArtCache[url] = bmp;
                         for (int i = 0; i < waiters.Count; i++)
                         {

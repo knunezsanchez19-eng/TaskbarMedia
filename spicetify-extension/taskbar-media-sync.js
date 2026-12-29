@@ -123,10 +123,29 @@
                     : "k:" + (info.u || "") + "|" + info.t + "|" + info.a;
                 if (seen.has(key)) continue;
                 seen.add(key);
-                out.push({ t: info.t, a: info.a, u: info.u, d: info.d, i: info.i });
+                // Embed uid after '#' so clicking duplicates or queued tracks skips accurately within the current context
+                const packedUri = (info.u && info._uid) ? (info.u + "#" + info._uid) : info.u;
+                out.push({ t: info.t, a: info.a, u: packedUri, d: info.d, i: info.i });
             }
         }
         return out;
+    }
+
+    function filterSpicetifyQueueList(list) {
+        if (!Array.isArray(list)) return [];
+        const filtered = [];
+        for (let i = 0; i < list.length; i++) {
+            const raw = list[i];
+            if (!raw) continue;
+            const ct = raw.contextTrack || raw.track || raw;
+            const uri = ct.uri || raw.uri || "";
+            if (uri === "spotify:delimiter" || uri === "spotify:meta:delimiter") break;
+            if (uri.indexOf("spotify:meta:") === 0) continue;
+            const md = ct.metadata || raw.metadata || {};
+            if (md.hidden === "true") continue;
+            filtered.push(raw);
+        }
+        return filtered;
     }
 
     async function getQueueSnapshot() {
@@ -136,20 +155,21 @@
             if (cur && cur.uid) currentUid = String(cur.uid);
         } catch (_) {}
 
-        // 1. Prefer live internal PlayerAPI queue (always reflects manual "Add to queue" & shuffle jumps)
+        // 1. Prefer live internal PlayerAPI queue (identical to Spotify's own Queue panel: { current, queued, nextUp })
         try {
             const api = Spicetify.Platform && Spicetify.Platform.PlayerAPI;
             let live = null;
-            if (api && api._queue && typeof api._queue.getQueue === "function") {
-                live = await api._queue.getQueue();
-            } else if (api && typeof api.getQueue === "function") {
+            if (api && typeof api.getQueue === "function") {
                 live = await api.getQueue();
+            } else if (api && api._queue && typeof api._queue.getQueue === "function") {
+                live = await api._queue.getQueue();
             }
             if (live) {
                 const queued = Array.isArray(live.queued) ? live.queued : [];
                 const nextUp = Array.isArray(live.nextUp) ? live.nextUp : [];
-                if (live.current && live.current.contextTrack && live.current.contextTrack.uid) {
-                    currentUid = String(live.current.contextTrack.uid);
+                if (live.current) {
+                    if (live.current.uid) currentUid = String(live.current.uid);
+                    else if (live.current.contextTrack && live.current.contextTrack.uid) currentUid = String(live.current.contextTrack.uid);
                 }
                 const combined = flattenQueueLists([queued, nextUp], currentUid);
                 if (combined.length > 0 || (queued.length === 0 && nextUp.length === 0 && (!Spicetify.Queue || !Array.isArray(Spicetify.Queue.nextTracks) || Spicetify.Queue.nextTracks.length === 0))) {
@@ -158,13 +178,13 @@
             }
         } catch (_) {}
 
-        // 2. Fallback to Spicetify.Queue — ALWAYS include BOTH queuedTracks AND nextTracks
+        // 2. Fallback to Spicetify.Queue — include BOTH queuedTracks AND nextTracks, matching Spotify's delimiter/hidden rules
         try {
             const q = Spicetify.Queue;
             if (q) {
                 const sources = [];
-                if (Array.isArray(q.queuedTracks)) sources.push(q.queuedTracks);
-                if (Array.isArray(q.nextTracks)) sources.push(q.nextTracks);
+                if (Array.isArray(q.queuedTracks)) sources.push(filterSpicetifyQueueList(q.queuedTracks));
+                if (Array.isArray(q.nextTracks)) sources.push(filterSpicetifyQueueList(q.nextTracks));
                 const combined = flattenQueueLists(sources, currentUid);
                 if (combined.length > 0) return combined;
             }
@@ -253,13 +273,90 @@
         }
     }
 
-    async function playUri(uri) {
-        if (!uri) return;
+    async function playUri(rawTarget) {
+        if (!rawTarget) return;
+        let targetUri = String(rawTarget);
+        let targetUid = null;
+        const hashIdx = targetUri.indexOf("#");
+        if (hashIdx > 0) {
+            targetUid = targetUri.slice(hashIdx + 1) || null;
+            targetUri = targetUri.slice(0, hashIdx);
+        }
+
         try {
+            const api = Spicetify.Platform && Spicetify.Platform.PlayerAPI;
+
+            // Use Spotify's native queue skip (skipToNext({ uri, uid })) so the playlist context,
+            // shuffle order, and remaining queue are preserved — never replaced with random Autoplay tracks.
+            if (api && typeof api.skipToNext === "function") {
+                let matchedUid = null;
+                let found = false;
+
+                try {
+                    const live = typeof api.getQueue === "function"
+                        ? await api.getQueue()
+                        : (api._queue && typeof api._queue.getQueue === "function" ? await api._queue.getQueue() : null);
+                    if (live) {
+                        const pool = []
+                            .concat(Array.isArray(live.queued) ? live.queued : [])
+                            .concat(Array.isArray(live.nextUp) ? live.nextUp : []);
+                        let hit = targetUid
+                            ? pool.find((t) => {
+                                const ct = (t && (t.contextTrack || t)) || {};
+                                return ct.uri === targetUri && ct.uid === targetUid;
+                            })
+                            : null;
+                        if (!hit) {
+                            hit = pool.find((t) => {
+                                const ct = (t && (t.contextTrack || t)) || {};
+                                return ct.uri === targetUri;
+                            });
+                        }
+                        if (hit) {
+                            const ct = hit.contextTrack || hit;
+                            matchedUid = ct.uid || targetUid || null;
+                            found = true;
+                        }
+                    }
+                } catch (_) {}
+
+                if (!found && Spicetify.Queue && Array.isArray(Spicetify.Queue.nextTracks)) {
+                    const nt = Spicetify.Queue.nextTracks;
+                    let hit = targetUid
+                        ? nt.find((t) => {
+                            const ct = (t && (t.contextTrack || t)) || {};
+                            return ct.uri === targetUri && ct.uid === targetUid;
+                        })
+                        : null;
+                    if (!hit) {
+                        hit = nt.find((t) => {
+                            const ct = (t && (t.contextTrack || t)) || {};
+                            return ct.uri === targetUri;
+                        });
+                    }
+                    if (hit) {
+                        const ct = hit.contextTrack || hit;
+                        matchedUid = ct.uid || targetUid || null;
+                        found = true;
+                    }
+                }
+
+                if (found) {
+                    await api.skipToNext({ uri: targetUri, uid: matchedUid });
+                    scheduleQueuePush(250, true);
+                    setTimeout(() => pushQueue(false), 800);
+                    return;
+                }
+
+                // Stale click (song no longer in queue): refresh queue instead of destroying the playlist context
+                scheduleQueuePush(100, true);
+                return;
+            }
+
             if (typeof Spicetify.Player.playUri === "function") {
-                await Spicetify.Player.playUri(uri);
-            } else if (Spicetify.Platform && Spicetify.Platform.PlayerAPI && typeof Spicetify.Platform.PlayerAPI.play === "function") {
-                await Spicetify.Platform.PlayerAPI.play({ uri });
+                await Spicetify.Player.playUri(targetUri);
+            } else if (api && typeof api.play === "function") {
+                await api.play({ uri: targetUri });
             }
         } catch (_) {}
         scheduleQueuePush(300, true);
